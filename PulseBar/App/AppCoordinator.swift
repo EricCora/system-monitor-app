@@ -19,6 +19,54 @@ private struct DirectTemperatureRuntimeState {
     var lastErrorMessage: String?
 }
 
+struct AppLifecycleRelaunchCommand {
+    let executableURL: URL
+    let arguments: [String]
+
+    static func bundle(processID: Int32, bundleURL: URL) -> AppLifecycleRelaunchCommand {
+        AppLifecycleRelaunchCommand(
+            executableURL: URL(fileURLWithPath: "/usr/bin/nohup"),
+            arguments: [
+                "/bin/sh",
+                "-c",
+                "while /bin/kill -0 \"$1\" 2>/dev/null; do /bin/sleep 0.1; done; exec /usr/bin/open -n \"$2\"",
+                "pulsebar-restart",
+                "\(processID)",
+                bundleURL.path
+            ]
+        )
+    }
+
+    static func executable(
+        processID: Int32,
+        executablePath: String,
+        arguments executableArguments: [String],
+        currentDirectoryURL: URL
+    ) -> AppLifecycleRelaunchCommand {
+        let resolvedExecutablePath: String
+        if executablePath.hasPrefix("/") {
+            resolvedExecutablePath = URL(fileURLWithPath: executablePath).standardizedFileURL.path
+        } else {
+            resolvedExecutablePath = currentDirectoryURL
+                .appendingPathComponent(executablePath)
+                .standardizedFileURL
+                .path
+        }
+
+        return AppLifecycleRelaunchCommand(
+            executableURL: URL(fileURLWithPath: "/usr/bin/nohup"),
+            arguments: [
+                "/bin/sh",
+                "-c",
+                "while /bin/kill -0 \"$1\" 2>/dev/null; do /bin/sleep 0.1; done; shift; exec \"$@\"",
+                "pulsebar-restart",
+                "\(processID)",
+                resolvedExecutablePath
+            ] + executableArguments
+        )
+    }
+}
+
 private struct TestFanTelemetryDataSource: FanTelemetryDataSource {
     func readFans(at timestamp: Date) -> AppFanTelemetrySample {
         AppFanTelemetrySample(
@@ -82,7 +130,7 @@ final class AppCoordinator: ObservableObject {
     private var startupTask: Task<Void, Never>?
     private var privilegedTemperaturePausedUntilRetry = false
     private var directTemperatureRuntimeState: DirectTemperatureRuntimeState?
-    private var appLifecycleTransitionInProgress = false
+    @Published private var appLifecycleTransitionInProgress = false
 
     @Published var launchAtLoginStatusMessage: String?
     @Published private(set) var dashboardSection: DashboardSection = .overview
@@ -275,7 +323,7 @@ final class AppCoordinator: ObservableObject {
     func restartApplication() {
         guard !appLifecycleTransitionInProgress else { return }
         appLifecycleTransitionInProgress = true
-        if Bundle.main.bundleURL.pathExtension == "app" {
+        if isAppBundleRuntime {
             relaunchBundleApplication()
             return
         }
@@ -1847,35 +1895,35 @@ final class AppCoordinator: ObservableObject {
     }
 
     private func relaunchBundleApplication() {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = [
-            "-c",
-            "while /bin/kill -0 \"$1\" 2>/dev/null; do sleep 0.1; done; /usr/bin/open \"$2\"",
-            "pulsebar-restart",
-            "\(ProcessInfo.processInfo.processIdentifier)",
-            Bundle.main.bundleURL.path
-        ]
-        do {
-            try process.run()
-            NSApp.terminate(nil)
-        } catch {
-            appLifecycleTransitionInProgress = false
-            launchAtLoginStatusMessage = "Unable to restart PulseBar. Reopen it manually."
-        }
+        runRelaunchCommand(
+            .bundle(
+                processID: ProcessInfo.processInfo.processIdentifier,
+                bundleURL: Bundle.main.bundleURL
+            )
+        )
     }
 
     private func relaunchExecutableProcess() {
+        runRelaunchCommand(
+            .executable(
+                processID: ProcessInfo.processInfo.processIdentifier,
+                executablePath: CommandLine.arguments[0],
+                arguments: Array(CommandLine.arguments.dropFirst()),
+                currentDirectoryURL: URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+            )
+        )
+    }
+
+    private func runRelaunchCommand(_ command: AppLifecycleRelaunchCommand) {
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        let executableArguments = Array(CommandLine.arguments.dropFirst())
-        process.arguments = [
-            "-c",
-            "while /bin/kill -0 \"$1\" 2>/dev/null; do sleep 0.1; done; shift; exec \"$@\"",
-            "pulsebar-restart",
-            "\(ProcessInfo.processInfo.processIdentifier)",
-            CommandLine.arguments[0]
-        ] + executableArguments
+        process.executableURL = command.executableURL
+        process.arguments = command.arguments
+
+        if let nullDevice = FileHandle(forWritingAtPath: "/dev/null") {
+            process.standardOutput = nullDevice
+            process.standardError = nullDevice
+        }
+
         do {
             try process.run()
             NSApp.terminate(nil)

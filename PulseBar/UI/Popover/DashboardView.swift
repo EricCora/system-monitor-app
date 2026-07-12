@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import PulseBarCore
 
@@ -11,7 +12,6 @@ struct DashboardView: View {
     @ObservedObject var statusStore: DashboardStatusStore
     @StateObject private var paneController = DetachedMetricsPaneController()
     @Namespace private var sectionTabsNamespace
-    @State private var pendingAppAction: AppActionToConfirm?
 
     private var contentPadding: CGFloat {
         coordinator.dashboardDensity == .compact ? 16 : 22
@@ -66,42 +66,6 @@ struct DashboardView: View {
             coordinator.setDashboardVisible(false)
             coordinator.resetDashboardSectionForPresentation()
             paneController.shutdown()
-        }
-        .confirmationDialog(
-            pendingAppAction == .restart ? "Restart PulseBar?" : "Quit PulseBar?",
-            isPresented: Binding(
-                get: { pendingAppAction != nil },
-                set: { isPresented in
-                    if !isPresented {
-                        pendingAppAction = nil
-                    }
-                }
-            ),
-            titleVisibility: .visible
-        ) {
-            if pendingAppAction == .restart {
-                Button("Restart Now") {
-                    pendingAppAction = nil
-                    coordinator.restartApplication()
-                }
-                .disabled(coordinator.isAppLifecycleTransitionInProgress)
-            }
-            if pendingAppAction == .quit {
-                Button("Quit Now", role: .destructive) {
-                    pendingAppAction = nil
-                    coordinator.quitApplication()
-                }
-                .disabled(coordinator.isAppLifecycleTransitionInProgress)
-            }
-            Button("Cancel", role: .cancel) {
-                pendingAppAction = nil
-            }
-        } message: {
-            if pendingAppAction == .restart {
-                Text("PulseBar will close and reopen immediately.")
-            } else if pendingAppAction == .quit {
-                Text("PulseBar will close immediately.")
-            }
         }
     }
 
@@ -317,8 +281,7 @@ struct DashboardView: View {
                             tint: DashboardPalette.cpuAccent,
                             helpText: "Restart PulseBar"
                         ) {
-                            guard pendingAppAction == nil else { return }
-                            pendingAppAction = .restart
+                            confirmAppAction(.restart)
                         }
 
                         appActionButton(
@@ -326,8 +289,7 @@ struct DashboardView: View {
                             tint: DashboardPalette.danger,
                             helpText: "Quit PulseBar"
                         ) {
-                            guard pendingAppAction == nil else { return }
-                            pendingAppAction = .quit
+                            confirmAppAction(.quit)
                         }
                     }
                 }
@@ -422,9 +384,36 @@ struct DashboardView: View {
                 )
         }
         .buttonStyle(.plain)
-        .disabled(coordinator.isAppLifecycleTransitionInProgress || pendingAppAction != nil)
+        .disabled(coordinator.isAppLifecycleTransitionInProgress)
         .help(helpText)
         .accessibilityLabel(helpText)
+    }
+
+    private func confirmAppAction(_ action: AppActionToConfirm) {
+        guard !coordinator.isAppLifecycleTransitionInProgress else { return }
+
+        let alert = NSAlert()
+        switch action {
+        case .restart:
+            alert.messageText = "Restart PulseBar?"
+            alert.informativeText = "PulseBar will close and reopen immediately."
+            alert.addButton(withTitle: "Restart Now")
+        case .quit:
+            alert.messageText = "Quit PulseBar?"
+            alert.informativeText = "PulseBar will close immediately."
+            alert.alertStyle = .warning
+            alert.addButton(withTitle: "Quit Now")
+        }
+        alert.addButton(withTitle: "Cancel")
+
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+
+        switch action {
+        case .restart:
+            coordinator.restartApplication()
+        case .quit:
+            coordinator.quitApplication()
+        }
     }
 
     private func headerBadge(title: String, value: String, tint: Color, systemImage: String) -> some View {

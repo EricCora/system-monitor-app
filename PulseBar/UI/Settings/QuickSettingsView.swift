@@ -160,7 +160,7 @@ struct QuickSettingsView: View {
             .buttonStyle(.borderedProminent)
 
             Button(role: .destructive) {
-                NSApp.terminate(nil)
+                coordinator.quitApplication()
             } label: {
                 Label("Quit PulseBar", systemImage: "power")
                     .frame(maxWidth: .infinity)

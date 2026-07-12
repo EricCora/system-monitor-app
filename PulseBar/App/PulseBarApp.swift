@@ -25,7 +25,7 @@ struct PulseBarApp: App {
         .commands {
             CommandGroup(replacing: .appTermination) {
                 Button("Quit PulseBar") {
-                    NSApp.terminate(nil)
+                    coordinator.quitApplication()
                 }
                 .keyboardShortcut("q")
             }

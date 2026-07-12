@@ -66,6 +66,7 @@ swift run PulseBarApp
 PulseBar uses `SMAppService.mainApp`.
 - In debug and unsigned contexts, registration may fail depending on launch location and signing.
 - The Settings screen surfaces success/failure status text.
+- App Control is available from Settings and the menu-bar dashboard; dashboard restart/quit controls confirm once before closing, and restart reopens the current app bundle or development executable.
 
 ## Privileged Metrics (Optional Mode)
 Privileged temperature sampling is enabled by default for local personal builds.
