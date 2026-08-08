@@ -49,6 +49,7 @@ struct DashboardView: View {
             contentView
         }
         .dashboardCanvasBackground()
+        .background(MenuBarWindowPlacementAccessor())
         .environment(
             \.dashboardChartDisplayOptions,
             ChartDisplayOptions(
