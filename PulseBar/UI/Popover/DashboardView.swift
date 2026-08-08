@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 import PulseBarCore
 
@@ -49,7 +48,6 @@ struct DashboardView: View {
             contentView
         }
         .dashboardCanvasBackground()
-        .background(MenuBarWindowPlacementAccessor())
         .environment(
             \.dashboardChartDisplayOptions,
             ChartDisplayOptions(

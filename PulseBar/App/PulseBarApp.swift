@@ -1,23 +1,15 @@
-import AppKit
 import SwiftUI
 
 @main
 struct PulseBarApp: App {
-    @StateObject private var coordinator = AppCoordinator()
+    @NSApplicationDelegateAdaptor(PulseBarApplicationDelegate.self)
+    private var appDelegate
 
     var body: some Scene {
-        MenuBarExtra {
-            DashboardView(coordinator: coordinator, statusStore: coordinator.dashboardStatusStore)
-                .frame(minWidth: 860, minHeight: 720)
-        } label: {
-            MenuBarSummaryView(coordinator: coordinator)
-        }
-        .menuBarExtraStyle(.window)
-
         Settings {
             SettingsView(
-                coordinator: coordinator,
-                diagnosticsStore: coordinator.performanceDiagnosticsStore
+                coordinator: appDelegate.coordinator,
+                diagnosticsStore: appDelegate.coordinator.performanceDiagnosticsStore
             )
                 .frame(width: 620)
                 .padding()
@@ -25,7 +17,7 @@ struct PulseBarApp: App {
         .commands {
             CommandGroup(replacing: .appTermination) {
                 Button("Quit PulseBar") {
-                    coordinator.quitApplication()
+                    appDelegate.coordinator.quitApplication()
                 }
                 .keyboardShortcut("q")
             }
