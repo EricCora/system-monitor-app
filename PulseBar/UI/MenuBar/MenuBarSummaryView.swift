@@ -6,25 +6,37 @@ struct MenuBarSummaryView: View {
 
     var body: some View {
         HStack(spacing: itemSpacing) {
-            ForEach(enabledMetrics, id: \.self) { metric in
-                MenuBarMetricChip(
-                    metric: metric,
-                    style: coordinator.menuBarMetricStyle(for: metric),
-                    displayMode: coordinator.menuBarDisplayMode,
-                    valueText: MenuBarMetricSummaryFormatter.valueText(
-                        for: metric,
-                        latestSamples: coordinator.latestSamples,
-                        thermalState: coordinator.latestThermalState(),
-                        throughputUnit: coordinator.throughputUnit
-                    ),
-                    fullText: MenuBarMetricSummaryFormatter.text(
-                        for: metric,
-                        latestSamples: coordinator.latestSamples,
-                        thermalState: coordinator.latestThermalState(),
-                        throughputUnit: coordinator.throughputUnit
-                    ),
-                    sparklineValues: coordinator.menuBarSparklineValues(for: metric)
-                )
+            if enabledMetrics.isEmpty {
+                Image(systemName: "waveform.path.ecg")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("PulseBar; no menu bar metrics selected")
+                    .help("PulseBar — no menu bar metrics selected")
+            } else {
+                ForEach(enabledMetrics, id: \.self) { metric in
+                    MenuBarMetricChip(
+                        metric: metric,
+                        style: coordinator.menuBarMetricStyle(for: metric),
+                        color: coordinator.menuBarMetricColor(for: metric),
+                        displayMode: coordinator.menuBarDisplayMode,
+                        valueText: MenuBarMetricSummaryFormatter.valueText(
+                            for: metric,
+                            latestSamples: coordinator.latestSamples,
+                            thermalState: coordinator.latestThermalState(),
+                            throughputUnit: coordinator.throughputUnit
+                        ),
+                        fullText: MenuBarMetricSummaryFormatter.text(
+                            for: metric,
+                            latestSamples: coordinator.latestSamples,
+                            thermalState: coordinator.latestThermalState(),
+                            throughputUnit: coordinator.throughputUnit
+                        ),
+                        batteryTimeText: MenuBarMetricSummaryFormatter.batteryTimeText(
+                            latestSamples: coordinator.latestSamples
+                        ),
+                        sparklineValues: coordinator.menuBarSparklineValues(for: metric)
+                    )
+                }
             }
         }
         .font(font)
@@ -75,9 +87,11 @@ struct MenuBarSummaryView: View {
 private struct MenuBarMetricChip: View {
     let metric: MenuBarMetricID
     let style: MenuBarMetricStyle
+    let color: MenuBarMetricColor
     let displayMode: MenuBarDisplayMode
     let valueText: String
     let fullText: String
+    let batteryTimeText: String
     let sparklineValues: [Double]
 
     var body: some View {
@@ -128,6 +142,13 @@ private struct MenuBarMetricChip: View {
                     Text(valueText)
                         .lineLimit(1)
                 }
+            case .batteryStatus:
+                BatteryMenuBarStatus(
+                    chargeFraction: gaugeValue,
+                    timeText: batteryTimeText,
+                    percentText: valueText,
+                    tint: tintColor
+                )
             }
         }
         .foregroundStyle(tintColor)
@@ -145,20 +166,7 @@ private struct MenuBarMetricChip: View {
     }
 
     private var tintColor: Color {
-        switch metric {
-        case .cpu:
-            return .blue
-        case .memory:
-            return .pink
-        case .battery:
-            return .green
-        case .network:
-            return .cyan
-        case .disk:
-            return .orange
-        case .temperature:
-            return .red
-        }
+        color.swiftUIColor
     }
 
     private var gaugeValue: Double {
@@ -172,6 +180,72 @@ private struct MenuBarMetricChip: View {
             let maxValue = max(sparklineValues.max() ?? 1, 1)
             return min(max(value / maxValue, 0), 1)
         }
+    }
+}
+
+private extension MenuBarMetricColor {
+    var swiftUIColor: Color {
+        switch self {
+        case .blue:
+            return .blue
+        case .purple:
+            return .purple
+        case .pink:
+            return .pink
+        case .green:
+            return .green
+        case .cyan:
+            return .cyan
+        case .orange:
+            return .orange
+        case .yellow:
+            return .yellow
+        case .red:
+            return .red
+        case .white:
+            return .white
+        }
+    }
+}
+
+private struct BatteryMenuBarStatus: View {
+    let chargeFraction: Double
+    let timeText: String
+    let percentText: String
+    let tint: Color
+
+    var body: some View {
+        HStack(spacing: 4) {
+            BatteryMenuBarIcon(chargeFraction: chargeFraction, tint: tint)
+
+            VStack(alignment: .leading, spacing: -1) {
+                Text(timeText)
+                Text(percentText)
+            }
+            .font(.system(size: 9, weight: .semibold, design: .rounded))
+            .monospacedDigit()
+            .lineLimit(1)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Battery \(percentText), \(timeText) remaining")
+    }
+}
+
+private struct BatteryMenuBarIcon: View {
+    let chargeFraction: Double
+    let tint: Color
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            RoundedRectangle(cornerRadius: 2.5)
+                .stroke(.primary.opacity(0.9), lineWidth: 1.3)
+
+            RoundedRectangle(cornerRadius: 1.5)
+                .fill(tint)
+                .frame(height: max(2, 15 * min(max(chargeFraction, 0), 1)))
+                .padding(2)
+        }
+        .frame(width: 11, height: 19)
     }
 }
 

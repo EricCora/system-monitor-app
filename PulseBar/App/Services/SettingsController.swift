@@ -47,6 +47,7 @@ final class SettingsController: ObservableObject {
         static let appSettingsV2 = "settings.v2.data"
         static let appSettingsV3 = "settings.v3.data"
         static let appSettingsV4 = "settings.v4.data"
+        static let migratedBatteryStatusStyle = "settings.migratedBatteryStatusStyle"
         static let liveCompositorFPSEnabled = "settings.liveCompositorFPSEnabled"
         static let latestTemperatureSnapshot = "runtime.latestTemperatureSnapshot"
     }
@@ -513,6 +514,17 @@ final class SettingsController: ObservableObject {
         }
     }
 
+    @Published var menuBarMetricColors: [MenuBarMetricID: MenuBarMetricColor] {
+        didSet {
+            let normalized = Self.normalizeMenuBarMetricColors(menuBarMetricColors)
+            if normalized != menuBarMetricColors {
+                menuBarMetricColors = normalized
+                return
+            }
+            persistAppSettingsV4()
+        }
+    }
+
     @Published var favoriteSensorIDs: [String] {
         didSet {
             let normalized = Self.normalizeSensorIDs(favoriteSensorIDs)
@@ -679,7 +691,15 @@ final class SettingsController: ObservableObject {
         dashboardCardOrder = Self.normalizeDashboardCardOrder(appSettings.dashboardCardOrder)
         dashboardCardVisibility = Self.normalizeDashboardCardVisibility(appSettings.dashboardCardVisibility)
         menuBarDisplayMode = appSettings.menuBarDisplayMode
-        menuBarMetricStyles = Self.normalizeMenuBarMetricStyles(appSettings.menuBarMetricStyles)
+        var menuBarMetricStyles = Self.normalizeMenuBarMetricStyles(appSettings.menuBarMetricStyles)
+        if defaults.object(forKey: DefaultsKey.migratedBatteryStatusStyle) == nil {
+            if menuBarMetricStyles[.battery] == .iconText {
+                menuBarMetricStyles[.battery] = .batteryStatus
+            }
+            defaults.set(true, forKey: DefaultsKey.migratedBatteryStatusStyle)
+        }
+        self.menuBarMetricStyles = menuBarMetricStyles
+        self.menuBarMetricColors = Self.normalizeMenuBarMetricColors(appSettings.menuBarMetricColors)
         favoriteSensorIDs = Self.normalizeSensorIDs(appSettings.favoriteSensorIDs)
         sensorPresets = Self.normalizeSensorPresets(appSettings.sensorPresets)
         selectedSensorPresetID = appSettings.selectedSensorPresetID
@@ -841,6 +861,7 @@ final class SettingsController: ObservableObject {
             dashboardCardVisibility: dashboardCardVisibility,
             menuBarDisplayMode: menuBarDisplayMode,
             menuBarMetricStyles: menuBarMetricStyles,
+            menuBarMetricColors: menuBarMetricColors,
             favoriteSensorIDs: favoriteSensorIDs,
             sensorPresets: sensorPresets,
             selectedSensorPresetID: selectedSensorPresetID
@@ -941,6 +962,16 @@ final class SettingsController: ObservableObject {
         var styles = menuBarMetricStyles
         styles[metric] = style
         menuBarMetricStyles = styles
+    }
+
+    func menuBarMetricColor(for metric: MenuBarMetricID) -> MenuBarMetricColor {
+        menuBarMetricColors[metric] ?? MenuBarMetricID.defaultColors[metric] ?? .white
+    }
+
+    func setMenuBarMetricColor(_ color: MenuBarMetricColor, for metric: MenuBarMetricID) {
+        var colors = menuBarMetricColors
+        colors[metric] = color
+        menuBarMetricColors = colors
     }
 
     func moveDashboardCard(from index: Int, direction: Int) {
@@ -1068,6 +1099,18 @@ final class SettingsController: ObservableObject {
         for metric in MenuBarMetricID.allCases {
             if let style = styles[metric] {
                 normalized[metric] = style
+            }
+        }
+        return normalized
+    }
+
+    private static func normalizeMenuBarMetricColors(
+        _ colors: [MenuBarMetricID: MenuBarMetricColor]
+    ) -> [MenuBarMetricID: MenuBarMetricColor] {
+        var normalized = MenuBarMetricID.defaultColors
+        for metric in MenuBarMetricID.allCases {
+            if let color = colors[metric] {
+                normalized[metric] = color
             }
         }
         return normalized

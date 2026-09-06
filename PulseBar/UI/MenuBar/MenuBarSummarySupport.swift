@@ -2,6 +2,17 @@ import Foundation
 import PulseBarCore
 
 enum MenuBarMetricSummaryFormatter {
+    static func batteryTimeText(latestSamples: [MetricID: MetricSample]) -> String {
+        guard let minutes = latestSamples[.batteryTimeRemainingMinutes]?.value,
+              minutes.isFinite,
+              minutes > 0 else {
+            return "--:--"
+        }
+
+        let roundedMinutes = Int(minutes.rounded())
+        return String(format: "%d:%02d", roundedMinutes / 60, roundedMinutes % 60)
+    }
+
     static func text(
         for metric: MenuBarMetricID,
         latestSamples: [MetricID: MetricSample],

@@ -124,7 +124,11 @@ final class MenuBarPanelController: NSObject {
             }
 
             let statusWindow = self.statusItem.button?.window
-            if event.window !== panel && event.window !== statusWindow {
+            if Self.shouldDismissDashboard(
+                for: event.window,
+                dashboardWindow: panel,
+                statusWindow: statusWindow
+            ) {
                 Task { @MainActor in
                     self.hideDashboard()
                 }
@@ -157,6 +161,18 @@ final class MenuBarPanelController: NSObject {
             }
         }
 
+    }
+
+    static func shouldDismissDashboard(
+        for eventWindow: NSWindow?,
+        dashboardWindow: NSWindow?,
+        statusWindow: NSWindow?
+    ) -> Bool {
+        guard let eventWindow else { return false }
+        if eventWindow === dashboardWindow || eventWindow === statusWindow {
+            return false
+        }
+        return !(eventWindow is DetachedMetricsPanel)
     }
 
     private func observeCoordinatorChanges() {

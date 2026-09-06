@@ -569,6 +569,7 @@ public struct AppSettingsV4: Codable, Sendable, Equatable {
     public var dashboardCardVisibility: [DashboardCardID: Bool]
     public var menuBarDisplayMode: MenuBarDisplayMode
     public var menuBarMetricStyles: [MenuBarMetricID: MenuBarMetricStyle]
+    public var menuBarMetricColors: [MenuBarMetricID: MenuBarMetricColor]
     public var favoriteSensorIDs: [String]
     public var sensorPresets: [SensorPreset]
     public var selectedSensorPresetID: String?
@@ -596,6 +597,7 @@ public struct AppSettingsV4: Codable, Sendable, Equatable {
         dashboardCardVisibility: [DashboardCardID: Bool] = DashboardCardID.defaultVisibility,
         menuBarDisplayMode: MenuBarDisplayMode = .compact,
         menuBarMetricStyles: [MenuBarMetricID: MenuBarMetricStyle] = MenuBarMetricID.defaultStyles,
+        menuBarMetricColors: [MenuBarMetricID: MenuBarMetricColor] = MenuBarMetricID.defaultColors,
         favoriteSensorIDs: [String] = [],
         sensorPresets: [SensorPreset] = [],
         selectedSensorPresetID: String? = nil
@@ -622,6 +624,7 @@ public struct AppSettingsV4: Codable, Sendable, Equatable {
         self.dashboardCardVisibility = Self.normalizedCardVisibility(dashboardCardVisibility)
         self.menuBarDisplayMode = menuBarDisplayMode
         self.menuBarMetricStyles = Self.normalizedMetricStyles(menuBarMetricStyles)
+        self.menuBarMetricColors = Self.normalizedMetricColors(menuBarMetricColors)
         self.favoriteSensorIDs = Self.normalizedSensorIDs(favoriteSensorIDs)
         self.sensorPresets = Self.normalizedSensorPresets(sensorPresets)
         self.selectedSensorPresetID = selectedSensorPresetID
@@ -680,6 +683,7 @@ public struct AppSettingsV4: Codable, Sendable, Equatable {
         case dashboardCardVisibility
         case menuBarDisplayMode
         case menuBarMetricStyles
+        case menuBarMetricColors
         case favoriteSensorIDs
         case sensorPresets
         case selectedSensorPresetID
@@ -717,6 +721,9 @@ public struct AppSettingsV4: Codable, Sendable, Equatable {
         menuBarMetricStyles = Self.normalizedMetricStyles(
             try container.decodeIfPresent([MenuBarMetricID: MenuBarMetricStyle].self, forKey: .menuBarMetricStyles) ?? MenuBarMetricID.defaultStyles
         )
+        menuBarMetricColors = Self.normalizedMetricColors(
+            try container.decodeIfPresent([MenuBarMetricID: MenuBarMetricColor].self, forKey: .menuBarMetricColors) ?? MenuBarMetricID.defaultColors
+        )
         favoriteSensorIDs = Self.normalizedSensorIDs(
             try container.decodeIfPresent([String].self, forKey: .favoriteSensorIDs) ?? []
         )
@@ -750,6 +757,7 @@ public struct AppSettingsV4: Codable, Sendable, Equatable {
         try container.encode(dashboardCardVisibility, forKey: .dashboardCardVisibility)
         try container.encode(menuBarDisplayMode, forKey: .menuBarDisplayMode)
         try container.encode(menuBarMetricStyles, forKey: .menuBarMetricStyles)
+        try container.encode(menuBarMetricColors, forKey: .menuBarMetricColors)
         try container.encode(favoriteSensorIDs, forKey: .favoriteSensorIDs)
         try container.encode(sensorPresets, forKey: .sensorPresets)
         try container.encodeIfPresent(selectedSensorPresetID, forKey: .selectedSensorPresetID)
@@ -792,6 +800,18 @@ public struct AppSettingsV4: Codable, Sendable, Equatable {
         var normalized = MenuBarMetricID.defaultStyles
         for metric in MenuBarMetricID.allCases {
             if let value = styles[metric] {
+                normalized[metric] = value
+            }
+        }
+        return normalized
+    }
+
+    private static func normalizedMetricColors(
+        _ colors: [MenuBarMetricID: MenuBarMetricColor]
+    ) -> [MenuBarMetricID: MenuBarMetricColor] {
+        var normalized = MenuBarMetricID.defaultColors
+        for metric in MenuBarMetricID.allCases {
+            if let value = colors[metric] {
                 normalized[metric] = value
             }
         }

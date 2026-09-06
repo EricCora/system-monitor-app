@@ -45,4 +45,21 @@ final class MenuBarSummarySupportTests: XCTestCase {
 
         XCTAssertEqual(text, "3 KB/s")
     }
+
+    func testBatteryTimeTextFormatsHoursAndMinutes() {
+        let samples: [MetricID: MetricSample] = [
+            .batteryTimeRemainingMinutes: MetricSample(
+                metricID: .batteryTimeRemainingMinutes,
+                timestamp: Date(),
+                value: 208,
+                unit: .minutes
+            )
+        ]
+
+        XCTAssertEqual(MenuBarMetricSummaryFormatter.batteryTimeText(latestSamples: samples), "3:28")
+    }
+
+    func testBatteryTimeTextFallsBackWhenEstimateIsUnavailable() {
+        XCTAssertEqual(MenuBarMetricSummaryFormatter.batteryTimeText(latestSamples: [:]), "--:--")
+    }
 }

@@ -22,6 +22,72 @@ struct QuickSettingsView: View {
                     .foregroundStyle(DashboardPalette.secondaryText)
             }
 
+            quickCard("Menu Bar") {
+                Picker("Display Mode", selection: $coordinator.menuBarDisplayMode) {
+                    ForEach(MenuBarDisplayMode.allCases, id: \.self) { mode in
+                        Text(mode.label).tag(mode)
+                    }
+                }
+                .pickerStyle(.menu)
+
+                ForEach(MenuBarMetricID.allCases, id: \.self) { metric in
+                    Toggle(metric.label, isOn: menuBarVisibilityBinding(for: metric))
+                }
+
+                Text("\(enabledMenuBarMetricCount) of \(MenuBarMetricID.allCases.count) metrics shown.")
+                    .font(.caption)
+                    .foregroundStyle(DashboardPalette.secondaryText)
+
+                Divider()
+                    .overlay(DashboardPalette.divider)
+
+                Text("Battery shortcut")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(DashboardPalette.secondaryText)
+
+                Picker("Battery Style", selection: Binding(
+                    get: { coordinator.menuBarMetricStyle(for: .battery) },
+                    set: { coordinator.setMenuBarMetricStyle($0, for: .battery) }
+                )) {
+                    ForEach(MenuBarMetricStyle.allCases, id: \.self) { style in
+                        Text(style.label).tag(style)
+                    }
+                }
+                .pickerStyle(.menu)
+
+                Picker("Battery Color", selection: Binding(
+                    get: { coordinator.menuBarMetricColor(for: .battery) },
+                    set: { coordinator.setMenuBarMetricColor($0, for: .battery) }
+                )) {
+                    ForEach(MenuBarMetricColor.allCases, id: \.self) { color in
+                        Text(color.label).tag(color)
+                    }
+                }
+                .pickerStyle(.menu)
+
+                if coordinator.menuBarMetricStyle(for: .battery) != .batteryStatus {
+                    Button {
+                        coordinator.setMenuBarMetricStyle(.batteryStatus, for: .battery)
+                    } label: {
+                        Label("Use Battery + Time", systemImage: "battery.75percent")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                } else {
+                    Label("Battery + Time is active", systemImage: "checkmark.circle.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(DashboardPalette.success)
+                }
+
+                Text("Changes appear in the menu bar immediately.")
+                    .font(.caption)
+                    .foregroundStyle(DashboardPalette.secondaryText)
+
+                Text("Open Full Settings to choose each metric's style and color.")
+                    .font(.caption)
+                    .foregroundStyle(DashboardPalette.secondaryText)
+            }
+
             quickCard("Sampling") {
                 HStack {
                     Text("Refresh Frequency")
@@ -152,10 +218,9 @@ struct QuickSettingsView: View {
             }
 
             Button {
-                NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+                coordinator.showFullSettingsWindow()
             } label: {
-                Label("Open Full Settings", systemImage: "gearshape")
-                    .frame(maxWidth: .infinity)
+                fullSettingsLabel
             }
             .buttonStyle(.borderedProminent)
 
@@ -214,5 +279,55 @@ struct QuickSettingsView: View {
 
     private func millisecondsText(_ value: Double) -> String {
         String(format: "%.2f ms", value)
+    }
+
+    private var enabledMenuBarMetricCount: Int {
+        MenuBarMetricID.allCases.filter { isMenuBarMetricVisible($0) }.count
+    }
+
+    private func menuBarVisibilityBinding(for metric: MenuBarMetricID) -> Binding<Bool> {
+        Binding(
+            get: { isMenuBarMetricVisible(metric) },
+            set: { setMenuBarMetricVisible($0, for: metric) }
+        )
+    }
+
+    private func isMenuBarMetricVisible(_ metric: MenuBarMetricID) -> Bool {
+        switch metric {
+        case .cpu:
+            return coordinator.showCPUInMenu
+        case .memory:
+            return coordinator.showMemoryInMenu
+        case .battery:
+            return coordinator.showBatteryInMenu
+        case .network:
+            return coordinator.showNetworkInMenu
+        case .disk:
+            return coordinator.showDiskInMenu
+        case .temperature:
+            return coordinator.showTemperatureInMenu
+        }
+    }
+
+    private func setMenuBarMetricVisible(_ visible: Bool, for metric: MenuBarMetricID) {
+        switch metric {
+        case .cpu:
+            coordinator.showCPUInMenu = visible
+        case .memory:
+            coordinator.showMemoryInMenu = visible
+        case .battery:
+            coordinator.showBatteryInMenu = visible
+        case .network:
+            coordinator.showNetworkInMenu = visible
+        case .disk:
+            coordinator.showDiskInMenu = visible
+        case .temperature:
+            coordinator.showTemperatureInMenu = visible
+        }
+    }
+
+    private var fullSettingsLabel: some View {
+        Label("Open Full Settings", systemImage: "gearshape")
+            .frame(maxWidth: .infinity)
     }
 }

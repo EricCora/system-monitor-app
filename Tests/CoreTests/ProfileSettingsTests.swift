@@ -144,4 +144,24 @@ final class ProfileSettingsTests: XCTestCase {
         XCTAssertEqual(decoded.diskFreeAlertDuration, 30)
         XCTAssertEqual(decoded.diskFreeAlertThresholdBytes, 20 * 1_073_741_824)
     }
+
+    func testV4WithoutMetricColorsBackfillsPortableDefaults() throws {
+        let settings = AppSettingsV4(
+            globalSamplingInterval: 2,
+            activeProfile: .balanced,
+            customProfile: .balanced,
+            autoSwitchRules: .defaults,
+            privilegedTemperatureEnabled: true,
+            menuBarMetricColors: [.cpu: .purple]
+        )
+        var object = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(settings)) as? [String: Any]
+        )
+        object.removeValue(forKey: "menuBarMetricColors")
+        let data = try JSONSerialization.data(withJSONObject: object)
+
+        let decoded = try JSONDecoder().decode(AppSettingsV4.self, from: data)
+
+        XCTAssertEqual(decoded.menuBarMetricColors, MenuBarMetricID.defaultColors)
+    }
 }

@@ -101,6 +101,10 @@ struct SettingsView: View {
                         .foregroundStyle(DashboardPalette.secondaryText)
                 }
 
+                Text("Menu-bar metrics use this telemetry refresh interval.")
+                    .font(.caption)
+                    .foregroundStyle(DashboardPalette.secondaryText)
+
                 Picker("Throughput", selection: $coordinator.throughputUnit) {
                     ForEach(ThroughputDisplayUnit.allCases, id: \.self) { option in
                         Text(option.label).tag(option)
@@ -123,18 +127,27 @@ struct SettingsView: View {
                     }
                 }
 
-                Toggle("CPU", isOn: $coordinator.showCPUInMenu)
-                metricStylePicker(.cpu)
-                Toggle("Memory", isOn: $coordinator.showMemoryInMenu)
-                metricStylePicker(.memory)
-                Toggle("Battery", isOn: $coordinator.showBatteryInMenu)
-                metricStylePicker(.battery)
-                Toggle("Network", isOn: $coordinator.showNetworkInMenu)
-                metricStylePicker(.network)
-                Toggle("Disk", isOn: $coordinator.showDiskInMenu)
-                metricStylePicker(.disk)
-                Toggle("Temperature", isOn: $coordinator.showTemperatureInMenu)
-                metricStylePicker(.temperature)
+                Text("Choose any number of metrics, then set each metric's style and color.")
+                    .font(.caption)
+                    .foregroundStyle(DashboardPalette.secondaryText)
+
+                ForEach(MenuBarMetricID.allCases, id: \.self) { metric in
+                    menuBarMetricSettingsRow(metric)
+                }
+
+                let enabledCount = MenuBarMetricID.allCases.filter { isMenuBarMetricVisible($0) }.count
+                Label(
+                    enabledCount == 0
+                        ? "No metrics selected — the PulseBar icon stays available to open the dashboard."
+                        : "\(enabledCount) of \(MenuBarMetricID.allCases.count) metrics shown in the menu bar.",
+                    systemImage: enabledCount == 0 ? "info.circle" : "checkmark.circle"
+                )
+                .font(.caption)
+                .foregroundStyle(
+                    enabledCount == 0
+                        ? DashboardPalette.warning
+                        : DashboardPalette.secondaryText
+                )
             }
 
             settingsCard("App Control") {
@@ -823,14 +836,109 @@ struct SettingsView: View {
         String(format: "%.2f ms", value)
     }
 
-    private func metricStylePicker(_ metric: MenuBarMetricID) -> some View {
-        Picker("\(metric.label) Style", selection: Binding(
-            get: { coordinator.menuBarMetricStyle(for: metric) },
-            set: { coordinator.setMenuBarMetricStyle($0, for: metric) }
-        )) {
-            ForEach(MenuBarMetricStyle.allCases, id: \.self) { style in
-                Text(style.label).tag(style)
+    private func menuBarMetricSettingsRow(_ metric: MenuBarMetricID) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle(metric.label, isOn: menuBarVisibilityBinding(for: metric))
+
+            HStack(spacing: 12) {
+                Picker("Style", selection: Binding(
+                    get: { coordinator.menuBarMetricStyle(for: metric) },
+                    set: { coordinator.setMenuBarMetricStyle($0, for: metric) }
+                )) {
+                    ForEach(menuBarStyles(for: metric), id: \.self) { style in
+                        Text(style.label).tag(style)
+                    }
+                }
+
+                Picker("Color", selection: Binding(
+                    get: { coordinator.menuBarMetricColor(for: metric) },
+                    set: { coordinator.setMenuBarMetricColor($0, for: metric) }
+                )) {
+                    ForEach(MenuBarMetricColor.allCases, id: \.self) { color in
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(color.swiftUIColor)
+                                .frame(width: 8, height: 8)
+                            Text(color.label)
+                        }
+                        .tag(color)
+                    }
+                }
             }
+            .pickerStyle(.menu)
+            .padding(.leading, 20)
+        }
+    }
+
+    private func menuBarVisibilityBinding(for metric: MenuBarMetricID) -> Binding<Bool> {
+        Binding(
+            get: { isMenuBarMetricVisible(metric) },
+            set: { setMenuBarMetricVisible($0, for: metric) }
+        )
+    }
+
+    private func isMenuBarMetricVisible(_ metric: MenuBarMetricID) -> Bool {
+        switch metric {
+        case .cpu:
+            return coordinator.showCPUInMenu
+        case .memory:
+            return coordinator.showMemoryInMenu
+        case .battery:
+            return coordinator.showBatteryInMenu
+        case .network:
+            return coordinator.showNetworkInMenu
+        case .disk:
+            return coordinator.showDiskInMenu
+        case .temperature:
+            return coordinator.showTemperatureInMenu
+        }
+    }
+
+    private func setMenuBarMetricVisible(_ visible: Bool, for metric: MenuBarMetricID) {
+        switch metric {
+        case .cpu:
+            coordinator.showCPUInMenu = visible
+        case .memory:
+            coordinator.showMemoryInMenu = visible
+        case .battery:
+            coordinator.showBatteryInMenu = visible
+        case .network:
+            coordinator.showNetworkInMenu = visible
+        case .disk:
+            coordinator.showDiskInMenu = visible
+        case .temperature:
+            coordinator.showTemperatureInMenu = visible
+        }
+    }
+
+    private func menuBarStyles(for metric: MenuBarMetricID) -> [MenuBarMetricStyle] {
+        MenuBarMetricStyle.allCases.filter { style in
+            style != .batteryStatus || metric == .battery
+        }
+    }
+}
+
+private extension MenuBarMetricColor {
+    var swiftUIColor: Color {
+        switch self {
+        case .blue:
+            return .blue
+        case .purple:
+            return .purple
+        case .pink:
+            return .pink
+        case .green:
+            return .green
+        case .cyan:
+            return .cyan
+        case .orange:
+            return .orange
+        case .yellow:
+            return .yellow
+        case .red:
+            return .red
+        case .white:
+            return .white
         }
     }
 }

@@ -174,6 +174,7 @@ public enum MenuBarMetricStyle: String, Codable, CaseIterable, Sendable {
     case sparklineValue
     case history
     case historyValue
+    case batteryStatus
 
     public var label: String {
         switch self {
@@ -197,7 +198,30 @@ public enum MenuBarMetricStyle: String, Codable, CaseIterable, Sendable {
             return "History"
         case .historyValue:
             return "History + Value"
+        case .batteryStatus:
+            return "Battery + Time"
         }
+    }
+}
+
+/// A small, stable palette for menu-bar metrics.
+///
+/// Keeping the persisted value as a semantic color (rather than a platform
+/// color archive) makes settings portable across macOS releases and keeps the
+/// V4 settings payload backward compatible.
+public enum MenuBarMetricColor: String, Codable, CaseIterable, Sendable {
+    case blue
+    case purple
+    case pink
+    case green
+    case cyan
+    case orange
+    case yellow
+    case red
+    case white
+
+    public var label: String {
+        rawValue.capitalized
     }
 }
 
@@ -242,9 +266,18 @@ public extension MenuBarMetricID {
     static let defaultStyles: [MenuBarMetricID: MenuBarMetricStyle] = [
         .cpu: .sparklineValue,
         .memory: .iconText,
-        .battery: .iconText,
+        .battery: .batteryStatus,
         .network: .text,
         .disk: .text,
         .temperature: .iconText
+    ]
+
+    static let defaultColors: [MenuBarMetricID: MenuBarMetricColor] = [
+        .cpu: .blue,
+        .memory: .pink,
+        .battery: .green,
+        .network: .cyan,
+        .disk: .orange,
+        .temperature: .red
     ]
 }

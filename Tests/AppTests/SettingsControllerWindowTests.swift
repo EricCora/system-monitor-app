@@ -78,6 +78,8 @@ final class SettingsControllerWindowTests: XCTestCase {
             controller.setDashboardCard(.battery, isVisible: false)
             controller.menuBarDisplayMode = .dense
             controller.setMenuBarMetricStyle(.iconText, for: .cpu)
+            controller.setMenuBarMetricColor(.purple, for: .cpu)
+            controller.setMenuBarMetricColor(.yellow, for: .temperature)
             controller.favoriteSensorIDs = ["cpu", "gpu"]
             controller.saveSensorPreset(name: "Travel", sensorIDs: ["cpu", "gpu"])
         }
@@ -94,9 +96,33 @@ final class SettingsControllerWindowTests: XCTestCase {
         XCTAssertEqual(restored.dashboardCardVisibility[.cpu], true)
         XCTAssertEqual(restored.menuBarDisplayMode, .dense)
         XCTAssertEqual(restored.menuBarMetricStyle(for: .cpu), .iconText)
+        XCTAssertEqual(restored.menuBarMetricColor(for: .cpu), .purple)
+        XCTAssertEqual(restored.menuBarMetricColor(for: .temperature), .yellow)
         XCTAssertEqual(restored.favoriteSensorIDs, ["cpu", "gpu"])
         XCTAssertEqual(restored.sensorPresets.map(\.name), ["Travel"])
         XCTAssertEqual(restored.sensorPresets.first?.sensorIDs, ["cpu", "gpu"])
+    }
+
+    func testLegacyDefaultBatteryStyleMigratesOnceWithoutOverridingLaterChoice() throws {
+        let defaults = makeDefaults()
+        var legacyStyles = MenuBarMetricID.defaultStyles
+        legacyStyles[.battery] = .iconText
+        let legacy = AppSettingsV4(
+            globalSamplingInterval: 2,
+            activeProfile: .custom,
+            customProfile: .balanced,
+            autoSwitchRules: .defaults,
+            privilegedTemperatureEnabled: true,
+            menuBarMetricStyles: legacyStyles
+        )
+        defaults.set(try JSONEncoder().encode(legacy), forKey: "settings.v4.data")
+
+        let migrated = SettingsController(defaults: defaults)
+        XCTAssertEqual(migrated.menuBarMetricStyle(for: .battery), .batteryStatus)
+
+        migrated.setMenuBarMetricStyle(.iconText, for: .battery)
+        let restored = SettingsController(defaults: defaults)
+        XCTAssertEqual(restored.menuBarMetricStyle(for: .battery), .iconText)
     }
 
     func testDashboardPreferencesMigrateFromV3Defaults() throws {
@@ -136,6 +162,29 @@ final class SettingsControllerWindowTests: XCTestCase {
 
         XCTAssertEqual(restored.dashboardCardVisibility[.cpu], true)
         XCTAssertEqual(restored.dashboardCardVisibility.values.filter { $0 }.count, 1)
+    }
+
+    func testMenuBarVisibilityAllowsAllMetricsToBeHidden() {
+        let defaults = makeDefaults()
+
+        do {
+            let controller = SettingsController(defaults: defaults)
+            controller.showCPUInMenu = false
+            controller.showMemoryInMenu = false
+            controller.showBatteryInMenu = false
+            controller.showNetworkInMenu = false
+            controller.showDiskInMenu = false
+            controller.showTemperatureInMenu = false
+        }
+
+        let restored = SettingsController(defaults: defaults)
+
+        XCTAssertFalse(restored.showCPUInMenu)
+        XCTAssertFalse(restored.showMemoryInMenu)
+        XCTAssertFalse(restored.showBatteryInMenu)
+        XCTAssertFalse(restored.showNetworkInMenu)
+        XCTAssertFalse(restored.showDiskInMenu)
+        XCTAssertFalse(restored.showTemperatureInMenu)
     }
 
     func testChartSmoothingAlphaNormalizesIntoSupportedRange() {

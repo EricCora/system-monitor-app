@@ -23,7 +23,12 @@ public struct BatteryProvider: MetricProvider {
 
             let enriched = BatterySnapshot(
                 chargePercent: snapshot.chargePercent,
-                currentMilliAmps: snapshot.currentMilliAmps,
+                // IOPSGetPowerSourceDescription can report `Current` as zero
+                // even while AppleSmartBattery has a live reading.
+                currentMilliAmps: Self.effectiveCurrentMilliAmps(
+                    source: snapshot.currentMilliAmps,
+                    registry: supplemental.currentMilliAmps
+                ),
                 voltageMilliVolts: snapshot.voltageMilliVolts ?? supplemental.voltageMilliVolts,
                 timeRemainingMinutes: snapshot.timeRemainingMinutes,
                 healthPercent: snapshot.healthPercent ?? supplemental.healthPercent,
@@ -203,17 +208,40 @@ public struct BatteryProvider: MetricProvider {
         return nil
     }
 
-    private func readRegistrySupplement() -> (healthPercent: Double?, cycleCount: Double?, voltageMilliVolts: Double?) {
+    static func effectiveCurrentMilliAmps(source: Double?, registry: Double?) -> Double? {
+        guard let source else {
+            return registry
+        }
+
+        guard source == 0, let registry else {
+            return source
+        }
+
+        return registry
+    }
+
+    private func readRegistrySupplement() -> (
+        healthPercent: Double?,
+        cycleCount: Double?,
+        voltageMilliVolts: Double?,
+        currentMilliAmps: Double?
+    ) {
         let smartBattery = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
         guard smartBattery != 0 else {
-            return (nil, nil, nil)
+            return (nil, nil, nil, nil)
         }
         defer { IOObjectRelease(smartBattery) }
 
         guard let properties = IORegistryEntryCreateCFPropertiesDictionary(smartBattery) as? [String: Any] else {
-            return (nil, nil, nil)
+            return (nil, nil, nil, nil)
         }
-        return Self.parseRegistrySupplement(from: properties)
+        let supplement = Self.parseRegistrySupplement(from: properties)
+        return (
+            healthPercent: supplement.healthPercent,
+            cycleCount: supplement.cycleCount,
+            voltageMilliVolts: supplement.voltageMilliVolts,
+            currentMilliAmps: Self.parseRegistryCurrent(from: properties)
+        )
     }
 
     static func parseRegistrySupplement(from properties: [String: Any]) -> (healthPercent: Double?, cycleCount: Double?, voltageMilliVolts: Double?) {
@@ -245,6 +273,16 @@ public struct BatteryProvider: MetricProvider {
         }
 
         return (healthPercent, cycleCount, voltageMilliVolts)
+    }
+
+    static func parseRegistryCurrent(from properties: [String: Any]) -> Double? {
+        // AppleSmartBattery exposes the signed live current under these keys,
+        // unlike the public power-source dictionary on some macOS releases.
+        let currentMilliAmps = number(forAnyKey: [
+            "InstantAmperage",
+            "Amperage"
+        ], in: properties)
+        return currentMilliAmps
     }
 }
 

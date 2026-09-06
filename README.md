@@ -6,7 +6,7 @@ It is an original implementation inspired by iStat-style capabilities, with no c
 ## MVP Status
 
 Implemented in this repo:
-- Menu bar summary v2 with compact / balanced / dense layouts plus per-metric text, icon, or sparkline rendering
+- Menu bar summary v2 with compact / balanced / dense layouts, per-metric text, icon, or sparkline rendering, a configurable color palette, and a stacked battery icon with percentage and estimated time remaining; Settings can show any subset (including none, while retaining a PulseBar dashboard glyph)
 - Overview-first popover with a scan-focused summary strip, customizable card dashboard, and restored detailed CPU, Memory, Battery, Network, Temperature, Disk, and Settings sections
 - Unified chart windows across compact tabs and detached panes: 15m / 1h / 6h / 1d / 1w / 1mo, with optional minor gridlines and view-level LPF smoothing
 - Persistent chart history across launches with shared chart-window rollups for metric, memory, and temperature history
@@ -26,7 +26,7 @@ Implemented in this repo:
 - Power-source auto-switch rules (AC and Battery profile mapping)
 - Settings persistence via `UserDefaults` + `settings.v4` migration model, including dashboard layout/order/visibility/density, chart readability preferences, menu bar display preferences, sensor favorites/presets, and per-surface chart-window memory
 - Internal settings ownership now lives in `SettingsController`, while runtime presentation state and provider failures are published via `TelemetryStore`
-- Global refresh frequency (`1s...10s`) that applies uniformly to the sampling engine, privileged temperature sampling, and subprocess-backed providers
+- Global refresh frequency (`1s...10s`) that applies uniformly to the sampling engine, privileged temperature sampling, subprocess-backed providers, and menu-bar summaries
 - Launch-at-login toggle using `SMAppService`
 - Multi-rule alerts (CPU, temperature, memory pressure, disk free-space thresholds) with in-app recent alert history plus system notifications when running as an app bundle
 - Powermetrics provider with parser, retry backoff, and status reporting

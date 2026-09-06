@@ -3,6 +3,7 @@ import Foundation
 import AppKit
 import PulseBarCore
 import ServiceManagement
+import SwiftUI
 
 struct NetworkInterfaceRate: Identifiable {
     let interface: String
@@ -128,6 +129,7 @@ final class AppCoordinator: ObservableObject {
     private var fpsStatusPollingTask: Task<Void, Never>?
     private var privilegedTemperatureRefreshTask: Task<Void, Never>?
     private var startupTask: Task<Void, Never>?
+    private var settingsWindowController: NSWindowController?
     private var privilegedTemperaturePausedUntilRetry = false
     private var directTemperatureRuntimeState: DirectTemperatureRuntimeState?
     @Published private var appLifecycleTransitionInProgress = false
@@ -637,6 +639,14 @@ final class AppCoordinator: ObservableObject {
         settingsController.setMenuBarMetricStyle(style, for: metric)
     }
 
+    func menuBarMetricColor(for metric: MenuBarMetricID) -> MenuBarMetricColor {
+        settingsController.menuBarMetricColor(for: metric)
+    }
+
+    func setMenuBarMetricColor(_ color: MenuBarMetricColor, for metric: MenuBarMetricID) {
+        settingsController.setMenuBarMetricColor(color, for: metric)
+    }
+
     func moveDashboardCard(from index: Int, direction: Int) {
         settingsController.moveDashboardCard(from: index, direction: direction)
     }
@@ -1000,40 +1010,30 @@ final class AppCoordinator: ObservableObject {
         await powerSourceMonitor.stop()
     }
 
+    func showFullSettingsWindow() {
+        if settingsWindowController == nil {
+            let content = SettingsView(
+                coordinator: self,
+                diagnosticsStore: performanceDiagnosticsStore
+            )
+            let hostingController = NSHostingController(rootView: content)
+            let window = NSWindow(contentViewController: hostingController)
+            window.title = "PulseBar Settings"
+            window.setContentSize(NSSize(width: 920, height: 760))
+            window.minSize = NSSize(width: 760, height: 640)
+            window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+            window.isReleasedWhenClosed = false
+            window.center()
+            settingsWindowController = NSWindowController(window: window)
+        }
+
+        settingsWindowController?.showWindow(nil)
+        settingsWindowController?.window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
     private func bindServiceChanges() {
         settingsController.objectWillChange
-            .sink { [weak self] _ in self?.objectWillChange.send() }
-            .store(in: &cancellables)
-
-        temperaturePaneModel.objectWillChange
-            .sink { [weak self] _ in self?.objectWillChange.send() }
-            .store(in: &cancellables)
-
-        telemetryStore.objectWillChange
-            .sink { [weak self] _ in self?.objectWillChange.send() }
-            .store(in: &cancellables)
-
-        cpuUsageSurfaceStore.objectWillChange
-            .sink { [weak self] _ in self?.objectWillChange.send() }
-            .store(in: &cancellables)
-
-        memoryFeatureStore.objectWillChange
-            .sink { [weak self] _ in self?.objectWillChange.send() }
-            .store(in: &cancellables)
-
-        batteryFeatureStore.objectWillChange
-            .sink { [weak self] _ in self?.objectWillChange.send() }
-            .store(in: &cancellables)
-
-        networkFeatureStore.objectWillChange
-            .sink { [weak self] _ in self?.objectWillChange.send() }
-            .store(in: &cancellables)
-
-        diskFeatureStore.objectWillChange
-            .sink { [weak self] _ in self?.objectWillChange.send() }
-            .store(in: &cancellables)
-
-        temperatureFeatureStore.objectWillChange
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &cancellables)
     }
@@ -1109,6 +1109,10 @@ final class AppCoordinator: ObservableObject {
         syncFeatureStoresFromLatestSamples()
         await refreshNetworkContext(forceReload: false)
         applyVisibleSurfaceUpdates(from: batch)
+
+        // Surface stores update their own views. Notify coordinator-only consumers,
+        // such as the menu-bar summary, once after the complete batch is coherent.
+        objectWillChange.send()
 
         if batch.samples.contains(where: isPrivilegedTemperatureMetric) {
             schedulePrivilegedTemperatureRefresh()

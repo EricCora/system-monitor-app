@@ -86,4 +86,32 @@ final class MenuBarWindowPlacementTests: XCTestCase {
 
         XCTAssertEqual(frame, NSRect(x: -1920, y: 320, width: 860, height: 720))
     }
+
+    func testDashboardDismissalIgnoresDetachedMetricsPane() {
+        let dashboardWindow = NSPanel()
+        let statusWindow = NSWindow()
+        let detachedPane = DetachedMetricsPanel()
+
+        XCTAssertFalse(
+            MenuBarPanelController.shouldDismissDashboard(
+                for: detachedPane,
+                dashboardWindow: dashboardWindow,
+                statusWindow: statusWindow
+            )
+        )
+    }
+
+    func testDashboardDismissalAllowsClicksOutsidePulseBarWindows() {
+        let dashboardWindow = NSPanel()
+        let statusWindow = NSWindow()
+        let outsideWindow = NSWindow()
+
+        XCTAssertTrue(
+            MenuBarPanelController.shouldDismissDashboard(
+                for: outsideWindow,
+                dashboardWindow: dashboardWindow,
+                statusWindow: statusWindow
+            )
+        )
+    }
 }

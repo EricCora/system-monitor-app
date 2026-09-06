@@ -58,6 +58,32 @@ final class BatteryProviderTests: XCTestCase {
         XCTAssertEqual(supplemental.voltageMilliVolts, 11876)
     }
 
+    func testParsesRegistryCurrentForPowerFallback() {
+        let properties: [String: Any] = [
+            "InstantAmperage": -2011,
+            "Voltage": 11269
+        ]
+
+        let supplemental = BatteryProvider.parseRegistrySupplement(from: properties)
+        XCTAssertEqual(supplemental.voltageMilliVolts, 11269)
+        XCTAssertEqual(BatteryProvider.parseRegistryCurrent(from: properties), -2011)
+    }
+
+    func testEffectiveCurrentUsesRegistryWhenPowerSourceReportsZero() {
+        XCTAssertEqual(
+            BatteryProvider.effectiveCurrentMilliAmps(source: 0, registry: -2011),
+            -2011
+        )
+        XCTAssertEqual(
+            BatteryProvider.effectiveCurrentMilliAmps(source: 1200, registry: -2011),
+            1200
+        )
+        XCTAssertEqual(
+            BatteryProvider.effectiveCurrentMilliAmps(source: 0, registry: nil),
+            0
+        )
+    }
+
     func testMetricSampleMappingIncludesPowerWhenCurrentAndVoltageAvailable() {
         let snapshot = BatterySnapshot(
             chargePercent: 80,
