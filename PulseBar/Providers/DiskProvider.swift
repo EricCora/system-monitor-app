@@ -4,7 +4,22 @@ import IOKit
 public actor DiskProvider: MetricProvider {
     public nonisolated let providerID = "disk"
 
-    private var previousByteSnapshot: (timestamp: Date, readBytes: UInt64, writeBytes: UInt64)?
+    struct DeviceByteCounters: Sendable, Equatable {
+        let readBytes: UInt64
+        let writeBytes: UInt64
+    }
+
+    struct ByteRates: Sendable, Equatable {
+        let readBytesPerSecond: Double
+        let writeBytesPerSecond: Double
+    }
+
+    private struct ByteSnapshot: Sendable {
+        let timestamp: Date
+        let byDevice: [String: DeviceByteCounters]
+    }
+
+    private var previousByteSnapshot: ByteSnapshot?
     private var cachedSMARTStatus: (timestamp: Date, statusCode: Double)?
     private var cachedFallbackThroughput: (timestamp: Date, bytesPerSecond: Double)?
     private var lastFallbackAttemptAt: Date?
@@ -104,21 +119,19 @@ public actor DiskProvider: MetricProvider {
     }
 
     private func readReadWriteThroughput(at date: Date) throws -> (readBytesPerSecond: Double, writeBytesPerSecond: Double) {
-        let totals = try readIOKitByteTotals()
+        let counters = try readIOKitByteCounters()
         guard let previous = previousByteSnapshot else {
-            previousByteSnapshot = (date, totals.readBytes, totals.writeBytes)
+            previousByteSnapshot = ByteSnapshot(timestamp: date, byDevice: counters)
             return (0, 0)
         }
 
-        previousByteSnapshot = (date, totals.readBytes, totals.writeBytes)
-
         let elapsed = max(0.001, date.timeIntervalSince(previous.timestamp))
-        let readRate = Double(totals.readBytes &- previous.readBytes) / elapsed
-        let writeRate = Double(totals.writeBytes &- previous.writeBytes) / elapsed
-        return (readRate, writeRate)
+        let rates = Self.byteRates(current: counters, previous: previous.byDevice, elapsed: elapsed)
+        previousByteSnapshot = ByteSnapshot(timestamp: date, byDevice: counters)
+        return (rates.readBytesPerSecond, rates.writeBytesPerSecond)
     }
 
-    private func readIOKitByteTotals() throws -> (readBytes: UInt64, writeBytes: UInt64) {
+    private func readIOKitByteCounters() throws -> [String: DeviceByteCounters] {
         var iterator: io_iterator_t = 0
         let result = IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOBlockStorageDriver"), &iterator)
         guard result == KERN_SUCCESS else {
@@ -127,9 +140,7 @@ public actor DiskProvider: MetricProvider {
 
         defer { IOObjectRelease(iterator) }
 
-        var totalReadBytes: UInt64 = 0
-        var totalWriteBytes: UInt64 = 0
-        var foundAny = false
+        var counters: [String: DeviceByteCounters] = [:]
 
         while true {
             let service = IOIteratorNext(iterator)
@@ -143,20 +154,55 @@ public actor DiskProvider: MetricProvider {
                 0
             )?.takeRetainedValue(),
             let stats = property as? [String: Any],
-            let parsed = Self.parseIOKitStatistics(stats) else {
+            let parsed = Self.parseIOKitStatistics(stats),
+            let deviceID = Self.deviceIdentifier(for: service) else {
                 continue
             }
 
-            totalReadBytes &+= parsed.readBytes
-            totalWriteBytes &+= parsed.writeBytes
-            foundAny = true
+            counters[deviceID] = DeviceByteCounters(readBytes: parsed.readBytes, writeBytes: parsed.writeBytes)
         }
 
-        guard foundAny else {
+        guard !counters.isEmpty else {
             throw ProviderError.parsingFailed("No IOBlockStorageDriver statistics dictionaries found")
         }
 
-        return (totalReadBytes, totalWriteBytes)
+        return counters
+    }
+
+    static func byteRates(
+        current: [String: DeviceByteCounters],
+        previous: [String: DeviceByteCounters],
+        elapsed: TimeInterval
+    ) -> ByteRates {
+        guard elapsed > 0 else { return ByteRates(readBytesPerSecond: 0, writeBytesPerSecond: 0) }
+
+        let totals = current.reduce(into: (readBytes: 0.0, writeBytes: 0.0)) { totals, entry in
+            let (deviceID, counters) = entry
+            guard let previousCounters = previous[deviceID] else {
+                // A new device has no known interval delta yet.
+                return
+            }
+
+            if counters.readBytes >= previousCounters.readBytes {
+                totals.readBytes += Double(counters.readBytes - previousCounters.readBytes) / elapsed
+            }
+
+            if counters.writeBytes >= previousCounters.writeBytes {
+                totals.writeBytes += Double(counters.writeBytes - previousCounters.writeBytes) / elapsed
+            }
+        }
+
+        return ByteRates(readBytesPerSecond: totals.readBytes, writeBytesPerSecond: totals.writeBytes)
+    }
+
+    private static func deviceIdentifier(for service: io_service_t) -> String? {
+        var registryEntryID: UInt64 = 0
+        guard IORegistryEntryGetRegistryEntryID(service, &registryEntryID) == KERN_SUCCESS else {
+            return nil
+        }
+        // The registry entry ID remains stable for this device service while it
+        // is present, so reconnects naturally start a new throughput baseline.
+        return String(registryEntryID)
     }
 
     static func parseIOKitStatistics(_ statistics: [String: Any]) -> (readBytes: UInt64, writeBytes: UInt64)? {

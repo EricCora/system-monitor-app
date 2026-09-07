@@ -137,7 +137,7 @@ struct MemoryPaneContentView: View {
             ]
         case .pressure:
             return [
-                ChartLegendItem(id: "memory.pressure", label: "Pressure", color: DashboardPalette.networkChartAccent, valueText: ChartInteractionSupport.nearestPoint(in: snapshot.pressure, hoveredDate: hoveredDate).map { UnitsFormatter.format($0.value, unit: $0.unit, throughputUnit: coordinator.throughputUnit) })
+                ChartLegendItem(id: "memory.pressure", label: "Pressure estimate", color: DashboardPalette.networkChartAccent, valueText: ChartInteractionSupport.nearestPoint(in: snapshot.pressure, hoveredDate: hoveredDate).map { UnitsFormatter.format($0.value, unit: $0.unit, throughputUnit: coordinator.throughputUnit) })
             ]
         case .swap:
             return [
@@ -221,7 +221,7 @@ struct MemoryPaneContentView: View {
 private extension MemoryPaneChart {
     var title: String {
         switch self {
-        case .pressure: return "Pressure"
+        case .pressure: return "Pressure Estimate"
         case .composition: return "Memory"
         case .swap: return "Swap Memory"
         case .pages: return "Pages"
@@ -230,7 +230,7 @@ private extension MemoryPaneChart {
 
     var subtitle: String {
         switch self {
-        case .pressure: return "Memory pressure over time"
+        case .pressure: return "Estimated memory pressure over time"
         case .composition: return "Wired, active, compressed, and free memory"
         case .swap: return "Swap used over time"
         case .pages: return "Page-ins and page-outs throughput"
@@ -239,7 +239,7 @@ private extension MemoryPaneChart {
 
     var historyTitle: String {
         switch self {
-        case .pressure: return "Pressure History"
+        case .pressure: return "Pressure Estimate History"
         case .composition: return "Composition History"
         case .swap: return "Swap History"
         case .pages: return "Paging History"

@@ -6,14 +6,17 @@ public actor NetworkProvider: MetricProvider {
 
     private struct Snapshot: Sendable {
         let timestamp: Date
-        let totalInBytes: UInt64
-        let totalOutBytes: UInt64
         let byInterface: [String: InterfaceCounters]
     }
 
-    private struct InterfaceCounters: Sendable {
+    struct InterfaceCounters: Sendable, Equatable {
         let inBytes: UInt64
         let outBytes: UInt64
+    }
+
+    struct InterfaceRates: Sendable, Equatable {
+        let inboundBytesPerSecond: Double
+        let outboundBytesPerSecond: Double
     }
 
     private var previousSnapshot: Snapshot?
@@ -21,51 +24,44 @@ public actor NetworkProvider: MetricProvider {
     public init() {}
 
     public func sample(at date: Date) async throws -> [MetricSample] {
-        let counters = try readCounters()
+        let byInterface = try readCounters()
         let snapshot = Snapshot(
             timestamp: date,
-            totalInBytes: counters.totalInBytes,
-            totalOutBytes: counters.totalOutBytes,
-            byInterface: counters.byInterface
+            byInterface: byInterface
         )
 
         let previous = previousSnapshot
         previousSnapshot = snapshot
 
         guard let previous else {
-            return bootstrapSamples(timestamp: date, byInterface: counters.byInterface)
+            return bootstrapSamples(timestamp: date, byInterface: byInterface)
         }
 
         let elapsed = max(0.001, date.timeIntervalSince(previous.timestamp))
 
-        let inboundRate = Self.bytesPerSecond(current: counters.totalInBytes, previous: previous.totalInBytes, elapsed: elapsed)
-        let outboundRate = Self.bytesPerSecond(current: counters.totalOutBytes, previous: previous.totalOutBytes, elapsed: elapsed)
+        let ratesByInterface = Self.ratesByInterface(
+            current: byInterface,
+            previous: previous.byInterface,
+            elapsed: elapsed
+        )
+        let aggregateRates = ratesByInterface.values.reduce(into: (inbound: 0.0, outbound: 0.0)) { totals, rates in
+            totals.inbound += rates.inboundBytesPerSecond
+            totals.outbound += rates.outboundBytesPerSecond
+        }
 
         var samples: [MetricSample] = [
-            MetricSample(metricID: .networkInBytesPerSec, timestamp: date, value: inboundRate, unit: .bytesPerSecond),
-            MetricSample(metricID: .networkOutBytesPerSec, timestamp: date, value: outboundRate, unit: .bytesPerSecond)
+            MetricSample(metricID: .networkInBytesPerSec, timestamp: date, value: aggregateRates.inbound, unit: .bytesPerSecond),
+            MetricSample(metricID: .networkOutBytesPerSec, timestamp: date, value: aggregateRates.outbound, unit: .bytesPerSecond)
         ]
 
-        for interface in counters.byInterface.keys.sorted() {
-            let current = counters.byInterface[interface]
-            let previousInterface = previous.byInterface[interface]
-
-            let inboundRate = Self.bytesPerSecond(
-                current: current?.inBytes ?? 0,
-                previous: previousInterface?.inBytes ?? (current?.inBytes ?? 0),
-                elapsed: elapsed
-            )
-            let outboundRate = Self.bytesPerSecond(
-                current: current?.outBytes ?? 0,
-                previous: previousInterface?.outBytes ?? (current?.outBytes ?? 0),
-                elapsed: elapsed
-            )
+        for interface in byInterface.keys.sorted() {
+            let rates = ratesByInterface[interface] ?? InterfaceRates(inboundBytesPerSecond: 0, outboundBytesPerSecond: 0)
 
             samples.append(
                 MetricSample(
                     metricID: .networkInterfaceInBytesPerSec(interface),
                     timestamp: date,
-                    value: inboundRate,
+                    value: rates.inboundBytesPerSecond,
                     unit: .bytesPerSecond
                 )
             )
@@ -73,7 +69,7 @@ public actor NetworkProvider: MetricProvider {
                 MetricSample(
                     metricID: .networkInterfaceOutBytesPerSec(interface),
                     timestamp: date,
-                    value: outboundRate,
+                    value: rates.outboundBytesPerSecond,
                     unit: .bytesPerSecond
                 )
             )
@@ -85,6 +81,33 @@ public actor NetworkProvider: MetricProvider {
     static func bytesPerSecond(current: UInt64, previous: UInt64, elapsed: TimeInterval) -> Double {
         guard elapsed > 0, current >= previous else { return 0 }
         return Double(current - previous) / elapsed
+    }
+
+    static func ratesByInterface(
+        current: [String: InterfaceCounters],
+        previous: [String: InterfaceCounters],
+        elapsed: TimeInterval
+    ) -> [String: InterfaceRates] {
+        current.reduce(into: [:]) { rates, entry in
+            let (interface, counters) = entry
+            guard let previousCounters = previous[interface] else {
+                rates[interface] = InterfaceRates(inboundBytesPerSecond: 0, outboundBytesPerSecond: 0)
+                return
+            }
+
+            rates[interface] = InterfaceRates(
+                inboundBytesPerSecond: bytesPerSecond(
+                    current: counters.inBytes,
+                    previous: previousCounters.inBytes,
+                    elapsed: elapsed
+                ),
+                outboundBytesPerSecond: bytesPerSecond(
+                    current: counters.outBytes,
+                    previous: previousCounters.outBytes,
+                    elapsed: elapsed
+                )
+            )
+        }
     }
 
     private func bootstrapSamples(
@@ -118,11 +141,7 @@ public actor NetworkProvider: MetricProvider {
         return samples
     }
 
-    private func readCounters() throws -> (
-        totalInBytes: UInt64,
-        totalOutBytes: UInt64,
-        byInterface: [String: InterfaceCounters]
-    ) {
+    private func readCounters() throws -> [String: InterfaceCounters] {
         var addrs: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&addrs) == 0, let start = addrs else {
             throw ProviderError.unavailable("Unable to read network interfaces")
@@ -130,8 +149,6 @@ public actor NetworkProvider: MetricProvider {
 
         defer { freeifaddrs(start) }
 
-        var inbound: UInt64 = 0
-        var outbound: UInt64 = 0
         var byInterface: [String: InterfaceCounters] = [:]
 
         var cursor: UnsafeMutablePointer<ifaddrs>? = start
@@ -151,14 +168,12 @@ public actor NetworkProvider: MetricProvider {
                 let inBytes = UInt64(networkData.ifi_ibytes)
                 let outBytes = UInt64(networkData.ifi_obytes)
 
-                inbound += inBytes
-                outbound += outBytes
                 byInterface[name] = InterfaceCounters(inBytes: inBytes, outBytes: outBytes)
             }
 
             cursor = iface.pointee.ifa_next
         }
 
-        return (inbound, outbound, byInterface)
+        return byInterface
     }
 }

@@ -91,7 +91,7 @@ actor PrivilegedHelperLauncher {
         let cleanupAndLaunch = [
             "mkdir -p \(connectionConfig.runtimeDirectoryPath.shellEscaped())",
             "chmod 700 \(connectionConfig.runtimeDirectoryPath.shellEscaped())",
-            "if [ -f \(connectionConfig.helperPIDPath.shellEscaped()) ]; then OLD_PID=$(cat \(connectionConfig.helperPIDPath.shellEscaped()) 2>/dev/null || true); if [ -n \"$OLD_PID\" ]; then kill \"$OLD_PID\" >/dev/null 2>&1 || true; fi; fi",
+            helperCleanupCommand(helperPath: helperPath),
             "rm -f \(connectionConfig.socketPath.shellEscaped())",
             helperLaunchCommand(helperPath: helperPath)
         ].joined(separator: "; ")
@@ -136,6 +136,12 @@ actor PrivilegedHelperLauncher {
             }
             throw ProviderError.unavailable("Privileged helper launch failed (osascript exit \(process.terminationStatus)): \(combined)")
         }
+    }
+
+    func helperCleanupCommand(helperPath: String) -> String {
+        let pidPath = connectionConfig.helperPIDPath.shellEscaped()
+        let expectedPath = helperPath.shellEscaped()
+        return "if [ -f \(pidPath) ]; then OLD_PID=$(cat \(pidPath) 2>/dev/null || true); case \"$OLD_PID\" in ''|*[!0-9]*) ;; *) EXPECTED_HELPER_PATH=\(expectedPath); OLD_COMMAND=$(/bin/ps -p \"$OLD_PID\" -o command= 2>/dev/null || true); case \"$OLD_COMMAND\" in \"$EXPECTED_HELPER_PATH\"|\"$EXPECTED_HELPER_PATH \"*) /bin/kill \"$OLD_PID\" >/dev/null 2>&1 || true ;; esac ;; esac; fi"
     }
 
     private func helperLaunchCommand(helperPath: String) -> String {

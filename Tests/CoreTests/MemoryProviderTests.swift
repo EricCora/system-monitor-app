@@ -19,7 +19,8 @@ final class MemoryProviderTests: XCTestCase {
         let provider = MemoryProvider(
             vmStatsReader: { snapshot },
             swapUsageReader: { MemorySwapUsageSnapshot(totalBytes: 2_048, usedBytes: 1_024) },
-            pressureLevelReader: { 1 }
+            availableMemoryPercentReader: { 99 },
+            pressureStateReader: { 1 }
         )
 
         let samples = try await provider.sample(at: Date())
@@ -69,7 +70,8 @@ final class MemoryProviderTests: XCTestCase {
         let provider = MemoryProvider(
             vmStatsReader: { sequence.next() },
             swapUsageReader: { nil },
-            pressureLevelReader: { 1 }
+            availableMemoryPercentReader: { 99 },
+            pressureStateReader: { 1 }
         )
 
         let start = Date(timeIntervalSince1970: 1_700_000_000)
@@ -99,7 +101,8 @@ final class MemoryProviderTests: XCTestCase {
         let provider = MemoryProvider(
             vmStatsReader: { snapshot },
             swapUsageReader: { nil },
-            pressureLevelReader: { 1 }
+            availableMemoryPercentReader: { 99 },
+            pressureStateReader: { 1 }
         )
 
         let samples = try await provider.sample(at: Date())
@@ -124,7 +127,8 @@ final class MemoryProviderTests: XCTestCase {
         let provider = MemoryProvider(
             vmStatsReader: { snapshot },
             swapUsageReader: { nil },
-            pressureLevelReader: { nil }
+            availableMemoryPercentReader: { nil },
+            pressureStateReader: { nil }
         )
 
         let samples = try await provider.sample(at: Date())
@@ -132,7 +136,7 @@ final class MemoryProviderTests: XCTestCase {
         XCTAssertEqual(metricValue(.memoryPressureLevel, in: samples), 40, accuracy: 0.001)
     }
 
-    func testNativeNormalPressureLevelIsNotPresentedAsOnePercent() async throws {
+    func testAvailableMemoryPercentIsInvertedBeforeEstimatingPressure() async throws {
         let snapshot = MemoryVMStatsSnapshot(
             pageSizeBytes: 100,
             totalMemoryBytes: 1_000,
@@ -148,15 +152,16 @@ final class MemoryProviderTests: XCTestCase {
         let provider = MemoryProvider(
             vmStatsReader: { snapshot },
             swapUsageReader: { nil },
-            pressureLevelReader: { 1 }
+            availableMemoryPercentReader: { 1 },
+            pressureStateReader: { nil }
         )
 
         let samples = try await provider.sample(at: Date())
 
-        XCTAssertEqual(metricValue(.memoryPressureLevel, in: samples), 70, accuracy: 0.001)
+        XCTAssertEqual(metricValue(.memoryPressureLevel, in: samples), 99, accuracy: 0.001)
     }
 
-    func testNativeWarningPressureLevelActsAsFloorNotPercent() async throws {
+    func testNativeWarningPressureMaskActsAsFloorNotPercent() async throws {
         let snapshot = MemoryVMStatsSnapshot(
             pageSizeBytes: 100,
             totalMemoryBytes: 1_000,
@@ -172,12 +177,44 @@ final class MemoryProviderTests: XCTestCase {
         let provider = MemoryProvider(
             vmStatsReader: { snapshot },
             swapUsageReader: { nil },
-            pressureLevelReader: { 2 }
+            availableMemoryPercentReader: { 99 },
+            pressureStateReader: { 2 }
         )
 
         let samples = try await provider.sample(at: Date())
 
         XCTAssertEqual(metricValue(.memoryPressureLevel, in: samples), 67, accuracy: 0.001)
+    }
+
+    func testNativePressureMasksMapToNormalWarningAndCriticalStates() {
+        let normal = MemoryProvider.estimatedMemoryPressurePercent(
+            totalMemoryBytes: 1_000,
+            freeBytes: 800,
+            inactiveBytes: 100,
+            cacheBytes: 0,
+            availableMemoryPercent: 99,
+            nativePressureState: 1
+        )
+        let warning = MemoryProvider.estimatedMemoryPressurePercent(
+            totalMemoryBytes: 1_000,
+            freeBytes: 800,
+            inactiveBytes: 100,
+            cacheBytes: 0,
+            availableMemoryPercent: 99,
+            nativePressureState: 2
+        )
+        let critical = MemoryProvider.estimatedMemoryPressurePercent(
+            totalMemoryBytes: 1_000,
+            freeBytes: 800,
+            inactiveBytes: 100,
+            cacheBytes: 0,
+            availableMemoryPercent: 99,
+            nativePressureState: 4
+        )
+
+        XCTAssertEqual(normal, 10, accuracy: 0.001)
+        XCTAssertEqual(warning, 67, accuracy: 0.001)
+        XCTAssertEqual(critical, 90, accuracy: 0.001)
     }
 
     private func metricValue(_ metricID: MetricID, in samples: [MetricSample]) -> Double {

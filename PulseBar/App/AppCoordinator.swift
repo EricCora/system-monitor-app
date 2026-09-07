@@ -257,11 +257,13 @@ final class AppCoordinator: ObservableObject {
 
             await hydrateLatestSamplesFromPersistentHistory()
             hydrateLatestTemperatureSnapshot()
+            // Load the configured rules before the first direct temperature
+            // probe so startup samples participate in alert state tracking.
+            await refreshAlertRules()
             await restorePrivilegedTemperatureStartupState()
             guard !Task.isCancelled else { return }
             telemetryStore.recentAlerts = alertDeliveryCenter.recentAlerts
             await alertDeliveryCenter.requestAuthorizationIfNeeded()
-            await refreshAlertRules()
             await updateLaunchAtLogin(enabled: settingsController.launchAtLoginEnabled)
             telemetryStore.latestGPUSummary = await gpuStatsProvider.latestSnapshot()
             syncFeatureStoresFromLatestSamples()
@@ -1099,11 +1101,11 @@ final class AppCoordinator: ObservableObject {
 
         telemetryStore.apply(batch: batch, recentAlerts: alertDeliveryCenter.recentAlerts)
 
-        if !batch.samples.isEmpty {
+        if batch.samples.contains(where: isMemorySample) {
             await appendMemoryHistoryPointIfAvailable(at: batch.timestamp)
-            if batch.samples.contains(where: isGPUSample) {
-                telemetryStore.latestGPUSummary = await gpuStatsProvider.latestSnapshot()
-            }
+        }
+        if batch.samples.contains(where: isGPUSample) {
+            telemetryStore.latestGPUSummary = await gpuStatsProvider.latestSnapshot()
         }
 
         syncFeatureStoresFromLatestSamples()
@@ -1660,7 +1662,7 @@ final class AppCoordinator: ObservableObject {
         performanceDiagnosticsStore.updateSurfaceActivitySummary(surfaceActivitySummary)
     }
 
-    private func applyTemperatureSamples(
+    func applyTemperatureSamples(
         from reading: PowermetricsTemperatureReading,
         at timestamp: Date
     ) async {
@@ -1678,11 +1680,11 @@ final class AppCoordinator: ObservableObject {
                 unit: .celsius
             )
         ]
-        let batch = SamplingBatch(timestamp: timestamp, samples: samples, failures: [])
-        await metricHistoryStore.append(samples: samples, now: timestamp)
-        telemetryStore.apply(batch: batch, recentAlerts: alertDeliveryCenter.recentAlerts)
-        syncFeatureStoresFromLatestSamples()
-        applyVisibleSurfaceUpdates(from: batch)
+        // Route direct IOHID samples through the same ingestion path as every
+        // other provider. This keeps history, feature stores, visible surfaces,
+        // and (critically) alert evaluation in one place and guarantees that a
+        // direct probe is evaluated exactly once.
+        await handle(batch: SamplingBatch(timestamp: timestamp, samples: samples, failures: []))
     }
 
     private func normalizedDirectTemperatureReading(
@@ -1861,6 +1863,26 @@ final class AppCoordinator: ObservableObject {
     private func isGPUSample(_ sample: MetricSample) -> Bool {
         switch sample.metricID {
         case .gpuProcessorPercent, .gpuMemoryPercent:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private func isMemorySample(_ sample: MetricSample) -> Bool {
+        switch sample.metricID {
+        case .memoryUsedBytes,
+             .memoryFreeBytes,
+             .memoryCompressedBytes,
+             .memorySwapUsedBytes,
+             .memorySwapTotalBytes,
+             .memoryActiveBytes,
+             .memoryWiredBytes,
+             .memoryCacheBytes,
+             .memoryAppBytes,
+             .memoryPressureLevel,
+             .memoryPageInsBytesPerSec,
+             .memoryPageOutsBytesPerSec:
             return true
         default:
             return false

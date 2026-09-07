@@ -110,7 +110,7 @@ public enum MetricID: Hashable, Codable, Sendable {
         case .memoryAppBytes:
             return "Memory App"
         case .memoryPressureLevel:
-            return "Memory Pressure"
+            return "Memory Pressure Estimate"
         case .memoryPageInsBytesPerSec:
             return "Memory Page Ins"
         case .memoryPageOutsBytesPerSec:

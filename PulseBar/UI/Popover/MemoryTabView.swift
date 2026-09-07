@@ -115,7 +115,7 @@ struct MemoryTabView: View {
         VStack(alignment: .leading, spacing: 6) {
             sectionTitle("PRESSURE")
             fractionBar(value: pressurePercent / 100.0, color: DashboardPalette.networkAccent)
-            keyValueRow(title: "Pressure", value: UnitsFormatter.format(pressurePercent, unit: .percent))
+            keyValueRow(title: "Pressure estimate", value: UnitsFormatter.format(pressurePercent, unit: .percent))
             keyValueRow(title: "App Memory", value: latestBytes(.memoryAppBytes))
             keyValueRow(title: "Wired", value: latestBytes(.memoryWiredBytes))
             keyValueRow(title: "Compressed", value: latestBytes(.memoryCompressedBytes))

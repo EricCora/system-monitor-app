@@ -98,6 +98,33 @@ final class PowermetricsProviderTests: XCTestCase {
         XCTAssertNotNil(status.nextRetryAt)
     }
 
+    func testFailureAfterSuccessDoesNotRestampCachedReadingDuringBackoff() async throws {
+        let reading = PowermetricsTemperatureReading(primaryCelsius: 50, maxCelsius: 58, sensorCount: 4)
+        let state = MockState([.success(reading), .failure(FixtureError.unavailable)])
+        let provider = PowermetricsProvider(
+            dataSource: MockDataSource(state: state),
+            minCollectionInterval: 5
+        )
+
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        await provider.updateEnabled(true)
+        let initialSamples = try? await provider.sample(at: start)
+        XCTAssertEqual(initialSamples?.count, 2)
+
+        // The next scheduled collection fails and begins the retry backoff.
+        let failedSamples = try? await provider.sample(at: start.addingTimeInterval(5))
+        XCTAssertEqual(failedSamples?.count, 0)
+        let statusAfterFailure = await provider.currentStatus()
+        XCTAssertEqual(statusAfterFailure.latestReading, reading)
+        XCTAssertFalse(statusAfterFailure.healthy)
+
+        // During backoff no cached values are emitted with a new timestamp.
+        let backoffSamples = try? await provider.sample(at: start.addingTimeInterval(6))
+        XCTAssertEqual(backoffSamples?.count, 0)
+        let calls = await state.callCount()
+        XCTAssertEqual(calls, 2)
+    }
+
     func testProbeNowUpdatesStateImmediatelyOnSuccess() async {
         let reading = PowermetricsTemperatureReading(primaryCelsius: 47.5, maxCelsius: 55.1, sensorCount: 5)
         let state = MockState([.success(reading)])

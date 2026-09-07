@@ -687,12 +687,16 @@ public actor PowermetricsProvider: MetricProvider {
             return []
         }
 
-        if date < nextAllowedCollectionAt, let cachedReading {
-            return samples(from: cachedReading, at: date)
-        }
-
+        // A failed probe starts a backoff window. Do not re-stamp the last
+        // successful reading as a fresh sample during that window: callers
+        // should retain the cached reading for display via currentStatus(),
+        // while history and alerts receive no fabricated measurements.
         if let nextRetryAt, date < nextRetryAt {
             return []
+        }
+
+        if date < nextAllowedCollectionAt, let cachedReading {
+            return samples(from: cachedReading, at: date)
         }
 
         do {

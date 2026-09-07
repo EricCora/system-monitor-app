@@ -4,6 +4,45 @@ import PulseBarCore
 
 @MainActor
 final class DashboardRoutingAndTemperatureTests: XCTestCase {
+    func testDirectTemperatureSamplesEvaluateAlertsExactlyOnce() async throws {
+        try await withUniqueTemporaryDirectory { temporaryRoot in
+            let coordinator = AppCoordinator(
+                defaults: makeDefaults(),
+                metricHistoryDatabaseURL: temporaryRoot.appendingPathComponent("metric-history.sqlite"),
+                memoryHistoryDatabaseURL: temporaryRoot.appendingPathComponent("memory-history.sqlite3"),
+                temperatureHistoryDatabaseURL: temporaryRoot.appendingPathComponent("temperature-history.sqlite3")
+            )
+            let startupTask = try XCTUnwrap(mirrorChild(named: "startupTask", in: coordinator) as? Task<Void, Never>)
+            await startupTask.value
+            let alertEngine = try XCTUnwrap(mirrorChild(named: "alertEngine", in: coordinator) as? AlertEngine)
+            let deliveryCenter = try XCTUnwrap(mirrorChild(named: "alertDeliveryCenter", in: coordinator) as? AlertDeliveryCenter)
+            await alertEngine.updateRules([
+                AlertRule(
+                    metricID: .temperatureMaxCelsius,
+                    threshold: 60,
+                    durationSeconds: 5,
+                    isEnabled: true
+                )
+            ])
+
+            let reading = PowermetricsTemperatureReading(
+                primaryCelsius: 65,
+                maxCelsius: 70,
+                sensorCount: 1,
+                source: "direct-iohid"
+            )
+            let start = Date(timeIntervalSince1970: 1_700_010_000)
+            await coordinator.applyTemperatureSamples(from: reading, at: start)
+            await coordinator.applyTemperatureSamples(from: reading, at: start.addingTimeInterval(6))
+            await coordinator.applyTemperatureSamples(from: reading, at: start.addingTimeInterval(7))
+
+            XCTAssertEqual(deliveryCenter.recentAlerts.count, 1)
+            XCTAssertTrue(deliveryCenter.recentAlerts[0].body.contains("Temperature Max"))
+            XCTAssertEqual(coordinator.memoryHistoryRevision, 0)
+            await coordinator.shutdown()
+        }
+    }
+
     func testStartupDirectIOHIDProbePopulatesChannelsWithoutPrompting() async throws {
         let defaults = makeDefaults()
         let reading = makeDirectReading()

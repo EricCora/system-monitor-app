@@ -103,7 +103,15 @@ Run helper manually (advanced/debug):
 ## Disk Throughput Note
 
 Disk read/write split now uses IOBlockStorageDriver cumulative byte counters where available.
+Rates use per-device baselines, so newly attached devices and counter resets do not create throughput spikes. Network totals likewise sum valid per-interface deltas across interface changes.
 If split counters are unavailable, PulseBar falls back to combined throughput via `iostat`.
+
+## Measurement Reliability
+
+- Memory pressure percentages are estimates, labeled accordingly in charts and alerts. Available-memory percentage and the OS pressure state are read separately.
+- Process-list polling drains output while `ps` runs and times out after five seconds.
+- Direct IOHID and helper temperature samples share alert evaluation. Failed helper probes preserve the last-known display reading without adding samples during retry backoff.
+- Helper restart checks the saved PID against the expected executable before termination.
 
 ## Fan Control Status
 

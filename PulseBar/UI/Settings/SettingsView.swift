@@ -493,7 +493,7 @@ struct SettingsView: View {
             )
 
             alertCard(
-                "Memory Alert",
+                "Memory Pressure Estimate Alert",
                 enabled: $coordinator.memoryPressureAlertEnabled,
                 thresholdText: "\(Int(coordinator.memoryPressureAlertThreshold))%",
                 thresholdControl: AnyView(

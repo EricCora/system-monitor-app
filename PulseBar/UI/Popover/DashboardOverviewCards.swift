@@ -139,7 +139,7 @@ struct MemoryDashboardCard: View {
                 DashboardRingGauge(
                     value: featureStore.pressurePercent,
                     total: 100,
-                    title: "Pressure",
+                    title: "Pressure estimate",
                     valueText: "\(Int(featureStore.pressurePercent.rounded()))%",
                     tint: DashboardPalette.networkAccent
                 )

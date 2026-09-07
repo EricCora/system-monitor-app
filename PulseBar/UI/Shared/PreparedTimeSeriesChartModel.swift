@@ -523,7 +523,7 @@ extension PreparedTimeSeriesChartModel {
         case .pressure:
             return fromMetricHistory(
                 series: [
-                    ChartMetricSeriesDescriptor(key: "memory.pressure", label: "Pressure", color: DashboardPalette.networkChartAccent, samples: snapshot.pressure)
+                    ChartMetricSeriesDescriptor(key: "memory.pressure", label: "Pressure estimate", color: DashboardPalette.networkChartAccent, samples: snapshot.pressure)
                 ],
                 baseline: .zero(minimumSpan: 1, paddingFraction: 0.12),
                 smoothingAlpha: smoothingAlpha

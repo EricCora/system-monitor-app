@@ -57,21 +57,30 @@ public actor MemoryProvider: MetricProvider {
 
     public typealias VMStatsReader = @Sendable () throws -> MemoryVMStatsSnapshot
     public typealias SwapUsageReader = @Sendable () -> MemorySwapUsageSnapshot?
-    public typealias PressureLevelReader = @Sendable () -> Int32?
+    /// `memorystatus_get_level` returns the system's available-memory percentage.
+    /// It is not the kernel's memory-pressure enum.
+    public typealias AvailableMemoryPercentReader = @Sendable () -> Int32?
+    /// The userspace pressure mask is a separate value exposed by the
+    /// `kern.memorystatus_vm_pressure_level` sysctl: 1 normal, 2 warning, and
+    /// 4 critical. (The kernel's internal enum is translated to this mask.)
+    public typealias PressureStateReader = @Sendable () -> Int32?
 
     private let vmStatsReader: VMStatsReader
     private let swapUsageReader: SwapUsageReader
-    private let pressureLevelReader: PressureLevelReader
+    private let availableMemoryPercentReader: AvailableMemoryPercentReader
+    private let pressureStateReader: PressureStateReader
     private var previousPagingCounters: (timestamp: Date, pageIns: UInt64, pageOuts: UInt64)?
 
     public init(
         vmStatsReader: @escaping VMStatsReader = { try MemoryProvider.readVMStatsSnapshot() },
         swapUsageReader: @escaping SwapUsageReader = { MemoryProvider.readSwapUsageSnapshot() },
-        pressureLevelReader: @escaping PressureLevelReader = { MemoryProvider.readPressureStatusLevel() }
+        availableMemoryPercentReader: @escaping AvailableMemoryPercentReader = { MemoryProvider.readAvailableMemoryPercent() },
+        pressureStateReader: @escaping PressureStateReader = { MemoryProvider.readPressureState() }
     ) {
         self.vmStatsReader = vmStatsReader
         self.swapUsageReader = swapUsageReader
-        self.pressureLevelReader = pressureLevelReader
+        self.availableMemoryPercentReader = availableMemoryPercentReader
+        self.pressureStateReader = pressureStateReader
     }
 
     public func sample(at date: Date) async throws -> [MetricSample] {
@@ -93,7 +102,8 @@ public actor MemoryProvider: MetricProvider {
             freeBytes: freeBytes,
             inactiveBytes: inactiveBytes,
             cacheBytes: cacheBytes,
-            nativeStatusLevel: pressureLevelReader()
+            availableMemoryPercent: availableMemoryPercentReader(),
+            nativePressureState: pressureStateReader()
         )
 
         let swapUsedBytes = max(0, swapUsage?.usedBytes ?? 0)
@@ -144,7 +154,8 @@ public actor MemoryProvider: MetricProvider {
         freeBytes: Double,
         inactiveBytes: Double,
         cacheBytes: Double,
-        nativeStatusLevel: Int32?
+        availableMemoryPercent: Int32?,
+        nativePressureState: Int32?
     ) -> Double {
         guard totalMemoryBytes > 0 else {
             return 0
@@ -156,19 +167,27 @@ public actor MemoryProvider: MetricProvider {
         )
         let reclaimabilityPressure = (1.0 - (reclaimableBytes / totalMemoryBytes)) * 100.0
 
-        // memorystatus_get_level is a coarse state (normal/warn/critical), not a percent.
-        // Use it only to keep warning/critical OS states visibly elevated.
-        let nativeStatusFloor: Double
-        switch nativeStatusLevel {
-        case let level? where level >= 4:
-            nativeStatusFloor = 90
-        case let level? where level >= 2:
-            nativeStatusFloor = 67
+        // `memorystatus_get_level` is an available-memory percentage. Invert it
+        // before combining it with the VM-stat estimate; never interpret this
+        // value as one of the kernel pressure-state enum values.
+        let availableMemoryPressure = availableMemoryPercent.map {
+            100 - min(max(Double($0), 0), 100)
+        } ?? 0
+
+        // Pressure masks are discrete values, not percentages. These floors
+        // deliberately remain a documented estimate for the chart, rather than
+        // presenting the OS value as a percentage.
+        let nativePressureFloor: Double
+        switch nativePressureState {
+        case 4: // DISPATCH_MEMORYPRESSURE_CRITICAL
+            nativePressureFloor = 90
+        case 2: // DISPATCH_MEMORYPRESSURE_WARN
+            nativePressureFloor = 67
         default:
-            nativeStatusFloor = 0
+            nativePressureFloor = 0
         }
 
-        return min(max(max(reclaimabilityPressure, nativeStatusFloor), 0), 100)
+        return min(max(max(reclaimabilityPressure, max(availableMemoryPressure, nativePressureFloor)), 0), 100)
     }
 
     public static func readVMStatsSnapshot() throws -> MemoryVMStatsSnapshot {
@@ -216,12 +235,35 @@ public actor MemoryProvider: MetricProvider {
         )
     }
 
-    public static func readPressureStatusLevel() -> Int32? {
+    /// Read the available-memory percentage returned by the private
+    /// `memorystatus_get_level` syscall. Despite its historical name, this is
+    /// not a pressure level enum.
+    public static func readAvailableMemoryPercent() -> Int32? {
         var level: Int32 = 0
         let result = memorystatus_get_level(&level)
         guard result == 0 else {
             return nil
         }
         return level
+    }
+
+    /// Read the userspace pressure mask for the actual kernel memory-pressure
+    /// state independently from the available-memory percentage. XNU maps its
+    /// internal states to 1 (normal), 2 (warning), or 4 (critical). This sysctl
+    /// may be unavailable in a sandbox, in which case the estimate omits it.
+    public static func readPressureState() -> Int32? {
+        var state: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        let result = sysctlbyname(
+            "kern.memorystatus_vm_pressure_level",
+            &state,
+            &size,
+            nil,
+            0
+        )
+        guard result == 0, size == MemoryLayout<Int32>.size else {
+            return nil
+        }
+        return state
     }
 }
