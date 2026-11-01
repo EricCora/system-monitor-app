@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BUILD_DIR="$ROOT_DIR/.build/arm64-apple-macosx/release"
+
 DIST_DIR="$ROOT_DIR/dist"
 APP_NAME="PulseBar"
 APP_BUNDLE="$DIST_DIR/$APP_NAME.app"
@@ -40,6 +40,9 @@ fi
 echo "Building release binaries..."
 swift build -c release --product PulseBarApp --package-path "$ROOT_DIR"
 swift build -c release --product PulseBarPrivilegedHelper --package-path "$ROOT_DIR"
+
+# Ask SwiftPM where it put the products: the location varies by build system.
+BUILD_DIR="$(swift build -c release --show-bin-path --package-path "$ROOT_DIR")"
 
 APP_EXECUTABLE="$BUILD_DIR/PulseBarApp"
 HELPER_EXECUTABLE="$BUILD_DIR/PulseBarPrivilegedHelper"
