@@ -68,7 +68,7 @@ let package = Package(
                 "Utilities"
             ],
             resources: [
-                .process("Resources")
+                .copy("Resources")
             ],
             linkerSettings: [
                 .linkedFramework("SwiftUI"),

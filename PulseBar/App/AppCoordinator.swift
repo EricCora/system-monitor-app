@@ -1104,6 +1104,7 @@ final class AppCoordinator: ObservableObject {
         if batch.samples.contains(where: isMemorySample) {
             await appendMemoryHistoryPointIfAvailable(at: batch.timestamp)
         }
+        await refreshHistoryStatus()
         if batch.samples.contains(where: isGPUSample) {
             telemetryStore.latestGPUSummary = await gpuStatsProvider.latestSnapshot()
         }
@@ -1807,6 +1808,7 @@ final class AppCoordinator: ObservableObject {
             .filter { $0.channelType == .temperatureCelsius }
             .map { TemperatureSensorReading(name: $0.displayName, celsius: $0.value) }
 
+        let isNewObservation = telemetryStore.latestTemperatureCapturedAt.map { capturedAt > $0 } ?? true
         temperaturePaneModel.reconcileVisibleSensors(deduplicatedChannels)
         telemetryStore.updateTemperatureTelemetry(
             channels: deduplicatedChannels,
@@ -1839,9 +1841,13 @@ final class AppCoordinator: ObservableObject {
             )
         }
         syncTemperatureFeatureStore()
+        // Status refreshes can reuse an old reading during retry backoff.
+        // Recording it again after rollup would count that observation twice.
+        guard isNewObservation else { return }
         await temperatureHistoryStore.append(
             channels: mappedChannels + aggregateTemperatureHistoryChannels()
         )
+        await refreshHistoryStatus()
         telemetryStore.recordTemperatureHistoryAppend()
     }
 
@@ -1996,6 +2002,14 @@ final class AppCoordinator: ObservableObject {
             return "Metric history database unavailable: \(error)"
         }
         return nil
+    }
+
+    private func refreshHistoryStatus() async {
+        telemetryStore.setHistoryStartupStatus(
+            metric: await metricHistoryStartupMessage(),
+            memory: await memoryHistoryStartupMessage(),
+            temperature: await temperatureHistoryStartupMessage()
+        )
     }
 
     private func memoryHistoryStartupMessage() async -> String? {

@@ -4,12 +4,14 @@ public actor AlertEngine {
     private struct RuleState: Sendable {
         var thresholdStart: Date?
         var lastNotificationDate: Date?
+        var lastObservationDate: Date?
     }
 
     private var rules: [AlertRule]
     private var statesByMetric: [MetricID: RuleState] = [:]
     private let cooldownSeconds: TimeInterval
     private let notifier: @Sendable (_ title: String, _ body: String) async -> Void
+    private let maximumObservationGap: TimeInterval = 30
 
     public init(
         rule: AlertRule = .defaultCPU,
@@ -59,7 +61,28 @@ public actor AlertEngine {
     }
 
     private func evaluate(rule: AlertRule, sample: MetricSample) async {
-        var state = statesByMetric[rule.metricID] ?? RuleState(thresholdStart: nil, lastNotificationDate: nil)
+        var state = statesByMetric[rule.metricID] ?? RuleState(
+            thresholdStart: nil,
+            lastNotificationDate: nil,
+            lastObservationDate: nil
+        )
+
+        guard sample.timestamp.timeIntervalSince1970.isFinite, sample.value.isFinite else {
+            state.thresholdStart = nil
+            state.lastObservationDate = nil
+            statesByMetric[rule.metricID] = state
+            return
+        }
+
+        if let lastObservationDate = state.lastObservationDate {
+            let observationGap = sample.timestamp.timeIntervalSince(lastObservationDate)
+            guard observationGap > 0 else { return }
+            if observationGap > maximumObservationGap {
+                state.thresholdStart = nil
+            }
+        }
+        state.lastObservationDate = sample.timestamp
+
         let thresholdMet: Bool
         let relationText: String
 

@@ -37,8 +37,8 @@ public enum ProcessListProviderSupport {
     }
 
     /// Runs a subprocess while draining both pipes concurrently. Keeping this
-    /// seam internal makes timeout and oversized-output behavior testable without
-    /// changing the production `ps` command.
+    /// seam internal makes timeout and oversized-output behavior testable for
+    /// process-list and disk providers.
     static func runProcessOutput(
         executableURL: URL,
         arguments: [String],
@@ -47,6 +47,10 @@ public enum ProcessListProviderSupport {
         guard timeout > 0 else {
             throw ProviderError.unavailable("Process timeout must be positive")
         }
+
+        let executableName = executableURL.lastPathComponent.isEmpty
+            ? executableURL.path
+            : executableURL.lastPathComponent
 
         let process = Process()
         process.executableURL = executableURL
@@ -99,11 +103,11 @@ public enum ProcessListProviderSupport {
             outputPipe.fileHandleForReading.closeFile()
             errorPipe.fileHandleForReading.closeFile()
         } else {
-            throw ProviderError.unavailable("ps output cleanup timed out")
+            throw ProviderError.unavailable("\(executableName) output cleanup timed out")
         }
 
         if timedOut {
-            throw ProviderError.unavailable("ps timed out after \(timeout) seconds")
+            throw ProviderError.unavailable("\(executableName) timed out after \(timeout) seconds")
         }
 
         guard process.terminationStatus == 0 else {
@@ -111,12 +115,12 @@ public enum ProcessListProviderSupport {
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             let message = errorOutput?.isEmpty == false
                 ? errorOutput!
-                : "ps exited with status \(process.terminationStatus)"
+                : "\(executableName) exited with status \(process.terminationStatus)"
             throw ProviderError.unavailable(message)
         }
 
         guard let output = String(data: stdout.value, encoding: .utf8) else {
-            throw ProviderError.parsingFailed("Unable to decode ps output")
+            throw ProviderError.parsingFailed("Unable to decode \(executableName) output")
         }
         return output
     }

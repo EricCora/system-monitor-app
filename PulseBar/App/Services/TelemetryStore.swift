@@ -106,9 +106,9 @@ final class TelemetryStore: ObservableObject {
         memory: String?,
         temperature: String?
     ) {
-        historyStoreStatusMessage = metric
-        memoryHistoryStoreStatusMessage = memory
-        temperatureHistoryStoreStatusMessage = temperature
+        if historyStoreStatusMessage != metric { historyStoreStatusMessage = metric }
+        if memoryHistoryStoreStatusMessage != memory { memoryHistoryStoreStatusMessage = memory }
+        if temperatureHistoryStoreStatusMessage != temperature { temperatureHistoryStoreStatusMessage = temperature }
     }
 
     func updateTemperatureTelemetry(

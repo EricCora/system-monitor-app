@@ -2,23 +2,35 @@ import Foundation
 import SQLite3
 
 public actor TemperatureHistoryStore {
-    private let defaultRetentionSeconds: Int64 = 40 * 24 * 60 * 60
+    private let maintenanceIntervalSeconds: TimeInterval = 60
+    private let vacuumIntervalSeconds: TimeInterval = 10 * 60
     private var databaseURL: URL?
     private var db: OpaquePointer?
-    private var lastPruneAt = Date.distantPast
-    private let pruneIntervalSeconds: TimeInterval = 10 * 60
+    private var lastMaintenanceAt = Date.distantPast
+    private var lastVacuumAt = Date.distantPast
     private var startupErrorMessage: String?
+    private var lastFailureWasRead = false
 
-    public init(databaseURL: URL? = nil) {
+    public init(databaseURL: URL? = nil, initialMaintenanceNow: Date = Date()) {
         self.databaseURL = databaseURL
         do {
             let resolvedURL = try Self.resolveDatabaseURL(explicit: databaseURL)
             self.databaseURL = resolvedURL
             try Self.ensureDirectoryExists(resolvedURL.deletingLastPathComponent())
             db = try Self.openDatabaseWithRecovery(at: resolvedURL)
+            if let db {
+                do {
+                    try Self.maintain(db: db, now: initialMaintenanceNow)
+                    lastMaintenanceAt = initialMaintenanceNow
+                } catch {
+                    startupErrorMessage = error.localizedDescription
+                    lastFailureWasRead = false
+                }
+            }
         } catch {
             startupErrorMessage = error.localizedDescription
             db = nil
+            lastFailureWasRead = false
         }
     }
 
@@ -32,22 +44,35 @@ public actor TemperatureHistoryStore {
         startupErrorMessage
     }
 
-    public func append(channels: [SensorReading]) {
+    public func append(channels: [SensorReading], now: Date = Date()) {
         guard !channels.isEmpty else { return }
         guard ensureDatabaseReady() else { return }
         guard let currentDB = db else { return }
 
-        if append(channels: channels, to: currentDB) {
-            maybePrune(now: Date())
-            return
+        do {
+            try append(channels: channels, to: currentDB)
+            try runMaintenanceIfDue(db: currentDB, now: now)
+            if !lastFailureWasRead {
+                startupErrorMessage = nil
+            }
+        } catch {
+            startupErrorMessage = error.localizedDescription
+            lastFailureWasRead = false
+            guard Self.isRecoverableDatabaseError(error), recoverDatabaseIfPossible(), let recoveredDB = self.db else { return }
+            do {
+                try append(channels: channels, to: recoveredDB)
+                try runMaintenanceIfDue(db: recoveredDB, now: now)
+                if !lastFailureWasRead {
+                    startupErrorMessage = nil
+                }
+            } catch {
+                startupErrorMessage = error.localizedDescription
+                lastFailureWasRead = false
+            }
         }
-
-        guard recoverDatabaseIfPossible(), let recoveredDB = self.db else { return }
-        guard append(channels: channels, to: recoveredDB) else { return }
-        maybePrune(now: Date())
     }
 
-    private func append(channels: [SensorReading], to db: OpaquePointer) -> Bool {
+    private func append(channels: [SensorReading], to db: OpaquePointer) throws {
         let insertSQL = """
         INSERT OR REPLACE INTO sensor_samples(sensor_id, channel_type, value, ts)
         VALUES (?, ?, ?, ?);
@@ -55,27 +80,26 @@ public actor TemperatureHistoryStore {
 
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, insertSQL, -1, &statement, nil) == SQLITE_OK else {
-            return false
+            throw HistoryStoreSQLite.error(db: db, fallback: "Unable to prepare sensor history insert")
         }
         defer { sqlite3_finalize(statement) }
 
-        for channel in channels {
-            sqlite3_reset(statement)
-            sqlite3_clear_bindings(statement)
+        try HistoryStoreSQLite.transaction(db: db) {
+            for channel in channels {
+                sqlite3_reset(statement)
+                sqlite3_clear_bindings(statement)
 
-            let sensorID = channel.id as NSString
-            let channelType = channel.channelType.rawValue as NSString
-            let timestamp = Int64(channel.timestamp.timeIntervalSince1970)
+                let sensorID = channel.id as NSString
+                let channelType = channel.channelType.rawValue as NSString
+                let timestamp = Int64(channel.timestamp.timeIntervalSince1970)
 
-            sqlite3_bind_text(statement, 1, sensorID.utf8String, -1, sqliteTransient)
-            sqlite3_bind_text(statement, 2, channelType.utf8String, -1, sqliteTransient)
-            sqlite3_bind_double(statement, 3, channel.value)
-            sqlite3_bind_int64(statement, 4, timestamp)
-            guard sqlite3_step(statement) == SQLITE_DONE else {
-                return false
+                sqlite3_bind_text(statement, 1, sensorID.utf8String, -1, sqliteTransient)
+                sqlite3_bind_text(statement, 2, channelType.utf8String, -1, sqliteTransient)
+                sqlite3_bind_double(statement, 3, channel.value)
+                sqlite3_bind_int64(statement, 4, timestamp)
+                try HistoryStoreSQLite.checkedStep(statement, db: db, fallback: "Unable to write sensor history")
             }
         }
-        return true
     }
 
     public func series(
@@ -85,6 +109,18 @@ public actor TemperatureHistoryStore {
         now: Date = Date(),
         maxPoints: Int = 900
     ) -> [TemperatureHistoryPoint] {
+        if lastFailureWasRead {
+            startupErrorMessage = nil
+            lastFailureWasRead = false
+        }
+        do {
+            if let db = activeDatabaseForRead() {
+                try runMaintenanceIfDue(db: db, now: now)
+            }
+        } catch {
+            startupErrorMessage = error.localizedDescription
+            lastFailureWasRead = false
+        }
         let cutoff = Int64(now.timeIntervalSince1970 - window.seconds)
         let safeMaxPoints = max(1, maxPoints)
 
@@ -92,7 +128,8 @@ public actor TemperatureHistoryStore {
             sensorID: sensorID,
             channelType: channelType,
             cutoff: cutoff,
-            bucketSeconds: window.bucketSeconds
+            bucketSeconds: window.bucketSeconds,
+            now: now
         ) else {
             return []
         }
@@ -115,7 +152,8 @@ public actor TemperatureHistoryStore {
         sensorID: String,
         channelType: SensorChannelType,
         cutoff: Int64,
-        bucketSeconds: Int
+        bucketSeconds: Int,
+        now: Date
     ) -> [(ts: Int64, value: Double)]? {
         guard let activeDB = activeDatabaseForRead() else { return nil }
         let initialRows = loadRows(
@@ -123,12 +161,14 @@ public actor TemperatureHistoryStore {
             sensorID: sensorID,
             channelType: channelType.rawValue,
             cutoff: cutoff,
-            bucketSeconds: bucketSeconds
+            bucketSeconds: bucketSeconds,
+            rawCutoff: HistoryStoreSQLite.rawCutoff(now: now)
         )
         if let initialRows {
             return initialRows
         }
 
+        guard startupErrorMessage.map(isRecoverableDatabaseMessage) == true else { return nil }
         guard recoverDatabaseIfPossible(), let recoveredDB = self.db else {
             return nil
         }
@@ -137,7 +177,8 @@ public actor TemperatureHistoryStore {
             sensorID: sensorID,
             channelType: channelType.rawValue,
             cutoff: cutoff,
-            bucketSeconds: bucketSeconds
+            bucketSeconds: bucketSeconds,
+            rawCutoff: HistoryStoreSQLite.rawCutoff(now: now)
         )
     }
 
@@ -146,7 +187,8 @@ public actor TemperatureHistoryStore {
         sensorID: String,
         channelType: String,
         cutoff: Int64,
-        bucketSeconds: Int
+        bucketSeconds: Int,
+        rawCutoff: Int64
     ) -> [(ts: Int64, value: Double)]? {
         if bucketSeconds <= 1 {
             return loadRawRows(
@@ -157,13 +199,7 @@ public actor TemperatureHistoryStore {
             )
         }
 
-        return loadBucketedRows(
-            db: db,
-            sensorID: sensorID,
-            channelType: channelType,
-            cutoff: cutoff,
-            bucketSeconds: Int64(bucketSeconds)
-        )
+        return loadBucketedRows(db: db, sensorID: sensorID, channelType: channelType, cutoff: cutoff, rawCutoff: rawCutoff, bucketSeconds: Int64(bucketSeconds))
     }
 
     private static func createSchema(db: OpaquePointer?) throws {
@@ -176,8 +212,23 @@ public actor TemperatureHistoryStore {
             ts INTEGER NOT NULL,
             PRIMARY KEY(sensor_id, channel_type, ts)
         );
-        CREATE INDEX IF NOT EXISTS idx_sensor_samples_lookup
-            ON sensor_samples(sensor_id, channel_type, ts);
+        DROP INDEX IF EXISTS idx_sensor_samples_lookup;
+        CREATE INDEX IF NOT EXISTS idx_sensor_samples_expiry ON sensor_samples(ts);
+        CREATE TABLE IF NOT EXISTS sensor_rollups(
+            sensor_id TEXT NOT NULL,
+            channel_type TEXT NOT NULL,
+            bucket_ts INTEGER NOT NULL,
+            sample_count INTEGER NOT NULL,
+            value_sum REAL NOT NULL,
+            first_ts INTEGER NOT NULL,
+            last_ts INTEGER NOT NULL,
+            min_value REAL NOT NULL,
+            min_ts INTEGER NOT NULL,
+            max_value REAL NOT NULL,
+            max_ts INTEGER NOT NULL,
+            PRIMARY KEY(sensor_id, channel_type, bucket_ts)
+        );
+        CREATE INDEX IF NOT EXISTS idx_sensor_rollups_expiry ON sensor_rollups(bucket_ts);
         """
         guard sqlite3_exec(db, schemaSQL, nil, nil, nil) == SQLITE_OK else {
             throw Self.sqliteError(db: db, fallback: "Unable to initialize temperature history schema")
@@ -214,7 +265,15 @@ public actor TemperatureHistoryStore {
     }
 
     private static func isRecoverableDatabaseError(_ error: Error) -> Bool {
-        let message = error.localizedDescription.lowercased()
+        isRecoverableDatabaseMessage(error.localizedDescription)
+    }
+
+    private func isRecoverableDatabaseMessage(_ message: String) -> Bool {
+        Self.isRecoverableDatabaseMessage(message)
+    }
+
+    private static func isRecoverableDatabaseMessage(_ message: String) -> Bool {
+        let message = message.lowercased()
         return message.contains("malformed")
             || message.contains("not a database")
             || message.contains("database disk image is malformed")
@@ -301,31 +360,118 @@ public actor TemperatureHistoryStore {
         do {
             self.db = try Self.openDatabaseWithRecovery(at: databaseURL)
             startupErrorMessage = nil
-            lastPruneAt = .distantPast
+            lastFailureWasRead = false
+            lastMaintenanceAt = .distantPast
             return true
         } catch {
             startupErrorMessage = error.localizedDescription
+            lastFailureWasRead = false
             self.db = nil
             return false
         }
     }
 
-    private func maybePrune(now: Date) {
-        guard let db else { return }
-        guard now.timeIntervalSince(lastPruneAt) >= pruneIntervalSeconds else { return }
-        lastPruneAt = now
-
-        let cutoff = Int64(now.timeIntervalSince1970) - defaultRetentionSeconds
-        let pruneSQL = "DELETE FROM sensor_samples WHERE ts < ?;"
-        var statement: OpaquePointer?
-
-        guard sqlite3_prepare_v2(db, pruneSQL, -1, &statement, nil) == SQLITE_OK else {
+    private func runMaintenanceIfDue(db: OpaquePointer, now: Date) throws {
+        if now >= lastMaintenanceAt,
+           now.timeIntervalSince(lastMaintenanceAt) < maintenanceIntervalSeconds {
             return
         }
-        defer { sqlite3_finalize(statement) }
+        try Self.maintain(db: db, now: now)
+        lastMaintenanceAt = now
+        if !lastFailureWasRead {
+            startupErrorMessage = nil
+        }
+        if now < lastVacuumAt || now.timeIntervalSince(lastVacuumAt) >= vacuumIntervalSeconds {
+            try HistoryStoreSQLite.execute("PRAGMA incremental_vacuum(128);", db: db, fallback: "Unable to reclaim freed sensor history pages")
+            lastVacuumAt = now
+        }
+    }
 
+    private static func maintain(db: OpaquePointer, now: Date) throws {
+        let rawCutoff = HistoryStoreSQLite.rawCutoff(now: now)
+        let retentionCutoff = HistoryStoreSQLite.retentionBucketCutoff(now: now)
+        try HistoryStoreSQLite.transaction(db: db) {
+            if let range = try oldestRawRange(db: db, from: retentionCutoff, before: rawCutoff) {
+                try executeBound(db: db, sql: sensorRollupSQL, bindings: [range.lowerBound, range.upperBound], fallback: "Unable to roll up sensor history")
+                try executeBound(db: db, sql: "DELETE FROM sensor_samples WHERE ts >= ? AND ts < ?;", bindings: [range.lowerBound, range.upperBound], fallback: "Unable to remove rolled-up sensor samples")
+            }
+            try executeBound(db: db, sql: "DELETE FROM sensor_samples WHERE ts < ?;", bindings: [retentionCutoff], fallback: "Unable to expire sensor samples")
+            try executeBound(db: db, sql: "DELETE FROM sensor_rollups WHERE bucket_ts < ?;", bindings: [retentionCutoff], fallback: "Unable to expire sensor rollups")
+        }
+    }
+
+    private static let sensorRollupSQL = """
+    WITH grouped AS (
+        SELECT sensor_id, channel_type, (ts / 60) * 60 AS bucket_ts,
+               COUNT(*) AS sample_count, SUM(value) AS value_sum,
+               MIN(value) AS min_value, MAX(value) AS max_value,
+               MIN(ts) AS first_ts, MAX(ts) AS last_ts
+        FROM sensor_samples WHERE ts >= ? AND ts < ?
+        GROUP BY sensor_id, channel_type, bucket_ts
+    )
+    INSERT INTO sensor_rollups(
+        sensor_id, channel_type, bucket_ts, sample_count, value_sum,
+        first_ts, last_ts, min_value, min_ts, max_value, max_ts
+    )
+    SELECT grouped.sensor_id, grouped.channel_type, grouped.bucket_ts, grouped.sample_count,
+           grouped.value_sum, grouped.first_ts, grouped.last_ts, grouped.min_value,
+           MIN(CASE WHEN samples.value = grouped.min_value THEN samples.ts END),
+           grouped.max_value,
+           MIN(CASE WHEN samples.value = grouped.max_value THEN samples.ts END)
+    FROM grouped
+    JOIN sensor_samples AS samples
+      ON samples.sensor_id = grouped.sensor_id
+     AND samples.channel_type = grouped.channel_type
+     AND samples.ts >= grouped.bucket_ts
+     AND samples.ts < grouped.bucket_ts + 60
+    WHERE 1
+    GROUP BY grouped.sensor_id, grouped.channel_type, grouped.bucket_ts
+    ON CONFLICT(sensor_id, channel_type, bucket_ts) DO UPDATE SET
+        sample_count = sensor_rollups.sample_count + excluded.sample_count,
+        value_sum = sensor_rollups.value_sum + excluded.value_sum,
+        first_ts = MIN(sensor_rollups.first_ts, excluded.first_ts),
+        last_ts = MAX(sensor_rollups.last_ts, excluded.last_ts),
+        min_value = MIN(sensor_rollups.min_value, excluded.min_value),
+        min_ts = CASE
+            WHEN excluded.min_value < sensor_rollups.min_value THEN excluded.min_ts
+            WHEN excluded.min_value = sensor_rollups.min_value THEN MIN(sensor_rollups.min_ts, excluded.min_ts)
+            ELSE sensor_rollups.min_ts END,
+        max_value = MAX(sensor_rollups.max_value, excluded.max_value),
+        max_ts = CASE
+            WHEN excluded.max_value > sensor_rollups.max_value THEN excluded.max_ts
+            WHEN excluded.max_value = sensor_rollups.max_value THEN MIN(sensor_rollups.max_ts, excluded.max_ts)
+            ELSE sensor_rollups.max_ts END;
+    """
+
+    private static func oldestRawRange(db: OpaquePointer, from cutoff: Int64, before rawCutoff: Int64) throws -> Range<Int64>? {
+        let statement = try prepare(db: db, sql: "SELECT MIN(ts) FROM sensor_samples WHERE ts >= ? AND ts < ?;", fallback: "Unable to inspect sensor rollup range")
+        defer { sqlite3_finalize(statement) }
         sqlite3_bind_int64(statement, 1, cutoff)
-        _ = sqlite3_step(statement)
+        sqlite3_bind_int64(statement, 2, rawCutoff)
+        guard sqlite3_step(statement) == SQLITE_ROW else {
+            throw HistoryStoreSQLite.error(db: db, fallback: "Unable to inspect sensor rollup range")
+        }
+        guard sqlite3_column_type(statement, 0) != SQLITE_NULL else { return nil }
+        let start = HistoryStoreSQLite.bucketStart(sqlite3_column_int64(statement, 0))
+        let end = min(start + 3_600, rawCutoff)
+        return start < end ? start..<end : nil
+    }
+
+    private static func executeBound(db: OpaquePointer, sql: String, bindings: [Int64], fallback: String) throws {
+        let statement = try prepare(db: db, sql: sql, fallback: fallback)
+        defer { sqlite3_finalize(statement) }
+        for (index, value) in bindings.enumerated() {
+            sqlite3_bind_int64(statement, Int32(index + 1), value)
+        }
+        try HistoryStoreSQLite.checkedStep(statement, db: db, fallback: fallback)
+    }
+
+    private static func prepare(db: OpaquePointer, sql: String, fallback: String) throws -> OpaquePointer {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
+            throw HistoryStoreSQLite.error(db: db, fallback: fallback)
+        }
+        return statement
     }
 
     private func loadRawRows(
@@ -354,18 +500,35 @@ public actor TemperatureHistoryStore {
         sensorID: String,
         channelType: String,
         cutoff: Int64,
+        rawCutoff: Int64,
         bucketSeconds: Int64
     ) -> [(ts: Int64, value: Double)]? {
         let sql = """
-        SELECT (ts / ?) * ? AS bucket_ts, AVG(value) AS avg_value
-        FROM sensor_samples
-        WHERE sensor_id = ? AND channel_type = ? AND ts >= ?
-        GROUP BY bucket_ts
-        ORDER BY bucket_ts ASC;
+        WITH points AS (
+            SELECT (ts / ?) * ? AS chart_bucket, MAX(ts) AS observed_ts,
+                   SUM(value) AS value_sum, COUNT(*) AS sample_count
+            FROM sensor_samples
+            WHERE sensor_id = ? AND channel_type = ? AND ts >= ? AND ts < ?
+            GROUP BY chart_bucket
+            UNION ALL
+            SELECT (bucket_ts / ?) * ?, MAX(last_ts), SUM(value_sum), SUM(sample_count)
+            FROM sensor_rollups
+            WHERE sensor_id = ? AND channel_type = ? AND bucket_ts >= ? AND bucket_ts < ?
+            GROUP BY 1
+            UNION ALL
+            SELECT (ts / ?) * ?, MAX(ts), SUM(value), COUNT(*)
+            FROM sensor_samples
+            WHERE sensor_id = ? AND channel_type = ? AND ts >= ?
+            GROUP BY 1
+        )
+        SELECT MAX(observed_ts), SUM(value_sum) / SUM(sample_count)
+        FROM points GROUP BY chart_bucket ORDER BY chart_bucket;
         """
 
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+            startupErrorMessage = String(cString: sqlite3_errmsg(db))
+            lastFailureWasRead = true
             return nil
         }
         defer { sqlite3_finalize(statement) }
@@ -375,6 +538,18 @@ public actor TemperatureHistoryStore {
         sqlite3_bind_text(statement, 3, (sensorID as NSString).utf8String, -1, sqliteTransient)
         sqlite3_bind_text(statement, 4, (channelType as NSString).utf8String, -1, sqliteTransient)
         sqlite3_bind_int64(statement, 5, cutoff)
+        sqlite3_bind_int64(statement, 6, rawCutoff)
+        sqlite3_bind_int64(statement, 7, bucketSeconds)
+        sqlite3_bind_int64(statement, 8, bucketSeconds)
+        sqlite3_bind_text(statement, 9, (sensorID as NSString).utf8String, -1, sqliteTransient)
+        sqlite3_bind_text(statement, 10, (channelType as NSString).utf8String, -1, sqliteTransient)
+        sqlite3_bind_int64(statement, 11, ((cutoff + 59) / 60) * 60)
+        sqlite3_bind_int64(statement, 12, rawCutoff)
+        sqlite3_bind_int64(statement, 13, bucketSeconds)
+        sqlite3_bind_int64(statement, 14, bucketSeconds)
+        sqlite3_bind_text(statement, 15, (sensorID as NSString).utf8String, -1, sqliteTransient)
+        sqlite3_bind_text(statement, 16, (channelType as NSString).utf8String, -1, sqliteTransient)
+        sqlite3_bind_int64(statement, 17, max(cutoff, rawCutoff))
 
         var rows: [(Int64, Double)] = []
         while true {
@@ -384,6 +559,8 @@ public actor TemperatureHistoryStore {
                 continue
             }
             guard stepResult == SQLITE_DONE else {
+                startupErrorMessage = String(cString: sqlite3_errmsg(db))
+                lastFailureWasRead = true
                 return nil
             }
             break
@@ -400,6 +577,8 @@ public actor TemperatureHistoryStore {
     ) -> [(ts: Int64, value: Double)]? {
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+            startupErrorMessage = String(cString: sqlite3_errmsg(db))
+            lastFailureWasRead = true
             return nil
         }
         defer { sqlite3_finalize(statement) }
@@ -416,6 +595,8 @@ public actor TemperatureHistoryStore {
                 continue
             }
             guard stepResult == SQLITE_DONE else {
+                startupErrorMessage = String(cString: sqlite3_errmsg(db))
+                lastFailureWasRead = true
                 return nil
             }
             break
@@ -467,6 +648,7 @@ public actor TemperatureHistoryStore {
     }
 
     private static func openDatabase(at url: URL) throws -> OpaquePointer {
+        let isNewDatabase = !FileManager.default.fileExists(atPath: url.path)
         var db: OpaquePointer?
         let flags = SQLITE_OPEN_CREATE | SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX
         if sqlite3_open_v2(url.path, &db, flags, nil) != SQLITE_OK {
@@ -476,7 +658,16 @@ public actor TemperatureHistoryStore {
             }
             throw NSError(domain: "TemperatureHistoryStore", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
         }
-        return db!
+        guard let openedDB = db else {
+            throw NSError(domain: "TemperatureHistoryStore", code: 1, userInfo: [NSLocalizedDescriptionKey: "Unable to open temperature history database"])
+        }
+        do {
+            try HistoryStoreSQLite.configure(db: openedDB, isNewDatabase: isNewDatabase)
+        } catch {
+            sqlite3_close(openedDB)
+            throw error
+        }
+        return openedDB
     }
 
     private static func sqliteError(db: OpaquePointer, fallback: String) -> Error {

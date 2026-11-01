@@ -1,0 +1,62 @@
+import Foundation
+import SQLite3
+
+enum HistoryStoreSQLite {
+    static let rawHistorySeconds: Int64 = 6 * 60 * 60
+    static let retentionSeconds: Int64 = 30 * 24 * 60 * 60
+    static let bucketSeconds: Int64 = 60
+
+    static func configure(db: OpaquePointer, isNewDatabase: Bool) throws {
+        guard sqlite3_busy_timeout(db, 2_500) == SQLITE_OK else {
+            throw error(db: db, fallback: "Unable to set SQLite busy timeout")
+        }
+
+        if isNewDatabase {
+            try execute("PRAGMA auto_vacuum = INCREMENTAL;", db: db, fallback: "Unable to configure SQLite auto-vacuum")
+        }
+    }
+
+    static func transaction(db: OpaquePointer, _ body: () throws -> Void) throws {
+        try execute("BEGIN IMMEDIATE TRANSACTION;", db: db, fallback: "Unable to begin history transaction")
+        var committed = false
+        defer {
+            if !committed {
+                sqlite3_exec(db, "ROLLBACK;", nil, nil, nil)
+            }
+        }
+
+        try body()
+        try execute("COMMIT;", db: db, fallback: "Unable to commit history transaction")
+        committed = true
+    }
+
+    static func execute(_ sql: String, db: OpaquePointer, fallback: String) throws {
+        guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
+            throw error(db: db, fallback: fallback)
+        }
+    }
+
+    static func checkedStep(_ statement: OpaquePointer?, db: OpaquePointer, fallback: String) throws {
+        guard sqlite3_step(statement) == SQLITE_DONE else {
+            throw error(db: db, fallback: fallback)
+        }
+    }
+
+    static func bucketStart(_ timestamp: Int64) -> Int64 {
+        (timestamp / bucketSeconds) * bucketSeconds
+    }
+
+    static func rawCutoff(now: Date) -> Int64 {
+        bucketStart(Int64(now.timeIntervalSince1970) - rawHistorySeconds)
+    }
+
+    static func retentionBucketCutoff(now: Date, retentionSeconds: Int64 = HistoryStoreSQLite.retentionSeconds) -> Int64 {
+        let cutoff = Int64(now.timeIntervalSince1970) - retentionSeconds
+        return ((cutoff + bucketSeconds - 1) / bucketSeconds) * bucketSeconds
+    }
+
+    static func error(db: OpaquePointer, fallback: String) -> Error {
+        let message = String(cString: sqlite3_errmsg(db))
+        return NSError(domain: "HistoryStoreSQLite", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
+    }
+}

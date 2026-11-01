@@ -10,7 +10,7 @@ Implemented in this repo:
 - Overview-first popover with a scan-focused summary strip, customizable card dashboard, and restored detailed CPU, Memory, Battery, Network, Temperature, Disk, and Settings sections
 - Unified chart windows across compact tabs and detached panes: 15m / 1h / 6h / 1d / 1w / 1mo, with optional minor gridlines and view-level LPF smoothing
 - Persistent chart history across launches with shared chart-window rollups for metric, memory, and temperature history
-- Generic metric history persistence: CPU, battery, network, disk, FPS, and other plot-backed samples persist for 30 days while preserving offline gaps between sessions
+- Compact 30-day persistence for metric, memory, and temperature history: the latest six hours retain individual samples; older history uses one-minute summaries while preserving offline gaps between sessions
 - Providers: CPU (Mach user/system/idle + per-core + load average + uptime), Battery (IOKit power sources), Memory (Mach VM stats + reclaimability-based pressure + native warning/critical floor + swap usage + paging rates), Process CPU (`ps` top list with cache), Process memory (`ps` top list with cache), Network (`getifaddrs` aggregate + per-interface), Disk (free space + IOBlockStorageDriver read/write + SMART with combined fallback), FPS (ScreenCaptureKit compositor frame stream with display-refresh fallback when screen capture access is unavailable), GPU summary (private IOAccelerator/AGX performance statistics for processor + memory usage)
 - Dashboard context enrichments: active network interface, SSID, VPN heuristics, private IP addresses, battery energy mode, significant-energy processes, sensor favorites, and sensor presets
 - Temperature monitoring:
@@ -112,6 +112,16 @@ If split counters are unavailable, PulseBar falls back to combined throughput vi
 - Process-list polling drains output while `ps` runs and times out after five seconds.
 - Direct IOHID and helper temperature samples share alert evaluation. Failed helper probes preserve the last-known display reading without adding samples during retry backoff.
 - Helper restart checks the saved PID against the expected executable before termination.
+- Disk subprocesses drain their output concurrently and time out after five seconds.
+- Alert duration timers restart after observation gaps longer than 30 seconds; missing observations do not prove a continuous threshold violation.
+
+## History Storage
+
+History lives in `~/Library/Application Support/PulseBar`. All three stores retain at most 30 days. The latest six hours use individual samples; older complete minutes retain weighted averages. Scalar summaries also retain minima, maxima, and their observation timestamps. Memory summaries average the complete component vector so stacked totals remain coherent. Charts continue to show averages and do not fill missing minutes.
+
+Writes commit as checked batches. Indexed maintenance rolls up at most one hour per pass and removes all expired rows, including after a long shutdown. New databases use incremental vacuum to return freed pages to macOS. Runtime storage failures appear in the existing Settings diagnostics.
+
+Legacy databases can be rebuilt compactly while PulseBar is stopped using `python3 scripts/compact_history.py --help`. The migration builds and verifies new databases before installation and retains the originals until the replacement has been verified. Removing rows alone does not shrink legacy SQLite files.
 
 ## Fan Control Status
 

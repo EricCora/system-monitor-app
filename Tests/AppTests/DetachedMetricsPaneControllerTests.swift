@@ -63,6 +63,58 @@ final class DetachedMetricsPaneControllerTests: XCTestCase {
         XCTAssertEqual(DetachedMetricsPaneTarget.temperatureCompare.family, .temperature)
     }
 
+    func testTemperatureComparePaneFitsShortDisplayWithNonzeroOrigin() {
+        let visibleFrame = NSRect(x: -1440, y: -520, width: 1440, height: 520)
+        let parentFrame = NSRect(x: -1440, y: -500, width: 860, height: 500)
+        let frame = DetachedMetricsPaneController.computePanelFrame(
+            parentFrame: parentFrame,
+            visibleFrame: visibleFrame,
+            target: .temperatureCompare
+        )
+
+        XCTAssertTrue(visibleFrame.contains(frame))
+        XCTAssertEqual(frame.maxY, parentFrame.maxY, accuracy: 0.5)
+        XCTAssertEqual(frame.height, visibleFrame.height - 8, accuracy: 0.5)
+    }
+
+    func testTemperaturePaneStaysTopAlignedAfterHostingLayoutAndTargetChanges() async throws {
+        try await withUniqueTemporaryDirectory { temporaryRoot in
+            let coordinator = AppCoordinator(
+                defaults: makeDefaults(),
+                metricHistoryDatabaseURL: temporaryRoot.appendingPathComponent("metric-history.sqlite"),
+                memoryHistoryDatabaseURL: temporaryRoot.appendingPathComponent("memory-history.sqlite3"),
+                temperatureHistoryDatabaseURL: temporaryRoot.appendingPathComponent("temperature-history.sqlite3")
+            )
+            let controller = DetachedMetricsPaneController()
+            defer { controller.shutdown() }
+            let visibleFrame = try XCTUnwrap(NSScreen.main?.visibleFrame)
+            let parentWindow = NSPanel(
+                contentRect: NSRect(x: visibleFrame.minX, y: visibleFrame.maxY - 720, width: 860, height: 720),
+                styleMask: [.borderless],
+                backing: .buffered,
+                defer: false
+            )
+
+            for target in [DetachedMetricsPaneTarget.temperature(sensorID: "cpu_die_5"), .temperatureCompare] {
+                controller.pin(target, coordinator: coordinator, parentWindow: parentWindow)
+                let panel = try XCTUnwrap(controller.panelForTesting)
+                panel.contentView?.layoutSubtreeIfNeeded()
+                try await Task.sleep(nanoseconds: 100_000_000)
+                panel.contentView?.layoutSubtreeIfNeeded()
+
+                let expectedFrame = DetachedMetricsPaneController.computePanelFrame(
+                    parentFrame: parentWindow.frame,
+                    visibleFrame: visibleFrame,
+                    target: target
+                )
+                XCTAssertEqual(panel.frame.maxY, expectedFrame.maxY, accuracy: 1)
+                XCTAssertEqual(panel.frame.height, expectedFrame.height, accuracy: 1)
+                XCTAssertGreaterThanOrEqual(panel.frame.minY, visibleFrame.minY)
+            }
+            await coordinator.shutdown()
+        }
+    }
+
     func testClearPreviewKeepsLastTargetUntilHideDelayFinishes() async {
         let controller = DetachedMetricsPaneController()
 

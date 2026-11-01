@@ -241,26 +241,11 @@ public actor DiskProvider: MetricProvider {
     }
 
     private func fetchSMARTStatusCode() throws -> Double {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/sbin/diskutil")
-        process.arguments = ["info", "/"]
-
-        let outputPipe = Pipe()
-        process.standardOutput = outputPipe
-        process.standardError = Pipe()
-
-        try process.run()
-        process.waitUntilExit()
-
-        guard process.terminationStatus == 0 else {
-            throw ProviderError.unavailable("diskutil exited with status \(process.terminationStatus)")
-        }
-
-        let data = outputPipe.fileHandleForReading.readDataToEndOfFile()
-        guard let output = String(data: data, encoding: .utf8) else {
-            throw ProviderError.parsingFailed("Unable to decode diskutil output")
-        }
-
+        let output = try ProcessListProviderSupport.runProcessOutput(
+            executableURL: URL(fileURLWithPath: "/usr/sbin/diskutil"),
+            arguments: ["info", "/"],
+            timeout: 5
+        )
         return Self.parseSMARTStatusCode(from: output)
     }
 
@@ -287,26 +272,11 @@ public actor DiskProvider: MetricProvider {
     }
 
     private func readCombinedThroughputBytesPerSecond() throws -> Double {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/sbin/iostat")
-        process.arguments = ["-d", "-K", "-c", "2"]
-
-        let outputPipe = Pipe()
-        process.standardOutput = outputPipe
-        process.standardError = Pipe()
-
-        try process.run()
-        process.waitUntilExit()
-
-        guard process.terminationStatus == 0 else {
-            throw ProviderError.unavailable("iostat exited with status \(process.terminationStatus)")
-        }
-
-        let data = outputPipe.fileHandleForReading.readDataToEndOfFile()
-        guard let output = String(data: data, encoding: .utf8) else {
-            throw ProviderError.parsingFailed("Unable to decode iostat output")
-        }
-
+        let output = try ProcessListProviderSupport.runProcessOutput(
+            executableURL: URL(fileURLWithPath: "/usr/sbin/iostat"),
+            arguments: ["-d", "-K", "-c", "2"],
+            timeout: 5
+        )
         let lines = output
             .split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }

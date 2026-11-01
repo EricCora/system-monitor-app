@@ -30,4 +30,5 @@ final class ProcessListProviderSupportTests: XCTestCase {
 
         XCTAssertLessThan(Date().timeIntervalSince(start), 1)
     }
+
 }

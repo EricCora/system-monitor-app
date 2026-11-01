@@ -175,6 +175,8 @@ final class DetachedMetricsPaneController: ObservableObject {
     }
 
     #if DEBUG
+    var panelForTesting: NSPanel? { panel }
+
     func setPreviewTargetForTesting(_ target: DetachedMetricsPaneTarget?) {
         hoveredTarget = target
     }
@@ -223,6 +225,9 @@ final class DetachedMetricsPaneController: ObservableObject {
 
         let rootView = DetachedMetricsPaneHostView(coordinator: coordinator, paneController: self)
         let hostingView = NSHostingView(rootView: rootView)
+        // AppKit owns the frame; intrinsic SwiftUI sizes must not resize the
+        // window after it has been aligned with the dashboard.
+        hostingView.sizingOptions = []
         panel.contentView = hostingView
 
         self.panel = panel
@@ -432,14 +437,16 @@ private struct DetachedMetricsPaneHostView: View {
     @ObservedObject var paneController: DetachedMetricsPaneController
 
     var body: some View {
-        content
-            .padding(DetachedPaneLayout.hostPadding)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-            .fixedSize(horizontal: false, vertical: true)
-            .dashboardCanvasBackground()
-            .onHover { hovering in
-                paneController.setPanelHovering(hovering)
-            }
+        ScrollView(.vertical) {
+            content
+                .padding(DetachedPaneLayout.hostPadding)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .dashboardCanvasBackground()
+        .onHover { hovering in
+            paneController.setPanelHovering(hovering)
+        }
     }
 
     @ViewBuilder
