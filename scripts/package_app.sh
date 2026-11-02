@@ -38,11 +38,13 @@ if [[ "${1:-}" == "--dist-only" ]]; then
 fi
 
 echo "Building release binaries..."
-swift build -c release --product PulseBarApp --package-path "$ROOT_DIR"
-swift build -c release --product PulseBarPrivilegedHelper --package-path "$ROOT_DIR"
+# Build outside the repo: it may live in a synced folder, where iCloud makes builds very slow.
+SCRATCH_DIR="${PULSEBAR_BUILD_DIR:-$HOME/Library/Caches/PulseBar/build}"
+swift build -c release --product PulseBarApp --package-path "$ROOT_DIR" --scratch-path "$SCRATCH_DIR"
+swift build -c release --product PulseBarPrivilegedHelper --package-path "$ROOT_DIR" --scratch-path "$SCRATCH_DIR"
 
 # Ask SwiftPM where it put the products: the location varies by build system.
-BUILD_DIR="$(swift build -c release --show-bin-path --package-path "$ROOT_DIR")"
+BUILD_DIR="$(swift build -c release --show-bin-path --package-path "$ROOT_DIR" --scratch-path "$SCRATCH_DIR")"
 
 APP_EXECUTABLE="$BUILD_DIR/PulseBarApp"
 HELPER_EXECUTABLE="$BUILD_DIR/PulseBarPrivilegedHelper"
