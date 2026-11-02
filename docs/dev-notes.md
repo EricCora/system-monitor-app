@@ -38,7 +38,7 @@
 - The menu bar item draws from `MenuBarSummaryStore`, which publishes only real changes. `AppCoordinator.objectWillChange` is sent per batch only while the panel or full window is on screen.
 - A sampling tick publishes what has arrived within 250 ms. Later providers publish as their own batch, and a provider still running is skipped on the next tick.
 - `AppCoordinator.handle(batch:)` updates the UI before alerts and persistence. Blocking subprocess calls go through `ProcessListProviderSupport.runBlocking` to stay off the Swift cooperative pool.
-- History stores buffer for 60 s, flush before any read and on quit, and drop a failed batch. They use WAL with `synchronous=NORMAL` while running, and `close()` returns the file to rollback mode so read-only tools can open it.
+- History stores buffer for 60 s, flush before any read and on quit, and drop a failed batch. Rollups and expiry run every 10 minutes, and WAL checkpoints every 4000 pages. They use WAL with `synchronous=NORMAL` while running, and `close()` returns the file to rollback mode so read-only tools can open it.
 - Per-core and per-interface samples are live only and are not written to history.
 - The temperature snapshot reaches UserDefaults at most once a minute, plus on quit.
 - Free-space reads are cached for 60 s. `IOHIDTemperatureDataSource` keeps its client and sensor names, and refreshes the sensor list every 60 s.

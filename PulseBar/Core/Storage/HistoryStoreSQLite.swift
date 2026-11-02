@@ -1,11 +1,16 @@
 import Foundation
 import SQLite3
 
-enum HistoryStoreSQLite {
+public enum HistoryStoreSQLite {
     static let rawHistorySeconds: Int64 = 6 * 60 * 60
     static let retentionSeconds: Int64 = 30 * 24 * 60 * 60
     static let bucketSeconds: Int64 = 60
-    static let walSizeLimitBytes: Int64 = 16 * 1024 * 1024
+    /// Pages in the WAL before a checkpoint. Flushes keep rewriting the same recent
+    /// pages, so a longer WAL lets one checkpoint absorb many of those rewrites.
+    static let walAutocheckpointPages = 4000
+    static let walSizeLimitBytes: Int64 = 32 * 1024 * 1024
+    /// Rollups and expiry touch every metric, so batching them saves whole pages.
+    public static let runtimeMaintenanceInterval: TimeInterval = 600
 
     static func configure(db: OpaquePointer, isNewDatabase: Bool) throws {
         guard sqlite3_busy_timeout(db, 2_500) == SQLITE_OK else {
@@ -19,6 +24,7 @@ enum HistoryStoreSQLite {
         // Tuning only: a store that can't switch keeps working in its current mode.
         sqlite3_exec(db, "PRAGMA journal_mode = WAL;", nil, nil, nil)
         sqlite3_exec(db, "PRAGMA synchronous = NORMAL;", nil, nil, nil)
+        sqlite3_exec(db, "PRAGMA wal_autocheckpoint = \(walAutocheckpointPages);", nil, nil, nil)
         sqlite3_exec(db, "PRAGMA journal_size_limit = \(walSizeLimitBytes);", nil, nil, nil)
     }
 

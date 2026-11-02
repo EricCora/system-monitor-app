@@ -2,7 +2,7 @@ import Foundation
 import SQLite3
 
 public actor MemoryHistoryStore {
-    private let maintenanceIntervalSeconds: TimeInterval = 60
+    private let maintenanceIntervalSeconds: TimeInterval
     private let vacuumIntervalSeconds: TimeInterval = 10 * 60
 
     private var db: OpaquePointer?
@@ -14,8 +14,9 @@ public actor MemoryHistoryStore {
     private var pendingPoints: [MemoryHistoryPoint] = []
     private var lastFlushAt: Date
 
-    public init(databaseURL: URL? = nil, initialMaintenanceNow: Date = Date(), writeFlushInterval: TimeInterval = 0) {
+    public init(databaseURL: URL? = nil, initialMaintenanceNow: Date = Date(), writeFlushInterval: TimeInterval = 0, maintenanceInterval: TimeInterval = 60) {
         self.writeFlushInterval = writeFlushInterval
+        self.maintenanceIntervalSeconds = maintenanceInterval
         self.lastFlushAt = initialMaintenanceNow
         var openedDB: OpaquePointer?
         do {

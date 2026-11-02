@@ -4,7 +4,7 @@ import SQLite3
 public actor MetricHistoryStore {
     private static let nativeMemoryPressureMigrationKey = "migration.native-memory-pressure-v1"
     private let retentionPolicy: ChartHistoryRetentionPolicy
-    private let maintenanceIntervalSeconds: TimeInterval = 60
+    private let maintenanceIntervalSeconds: TimeInterval
     private let vacuumIntervalSeconds: TimeInterval = 10 * 60
 
     private var db: OpaquePointer?
@@ -25,6 +25,7 @@ public actor MetricHistoryStore {
     ) {
         self.retentionPolicy = retentionPolicy
         self.writeFlushInterval = writeFlushInterval
+        self.maintenanceIntervalSeconds = maintenanceInterval
         self.lastFlushAt = initialMaintenanceNow
 
         var openedDB: OpaquePointer?

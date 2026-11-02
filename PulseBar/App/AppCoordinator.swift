@@ -183,17 +183,21 @@ final class AppCoordinator: ObservableObject {
         store = TimeSeriesStore(defaultCapacity: 7200)
         // Tests read the databases right after appending, so they write through.
         let historyFlushInterval: TimeInterval = isRunningTests ? 0 : 60
+        let historyMaintenanceInterval: TimeInterval = isRunningTests ? 60 : HistoryStoreSQLite.runtimeMaintenanceInterval
         temperatureHistoryStore = TemperatureHistoryStore(
             databaseURL: temperatureHistoryDatabaseURL,
-            writeFlushInterval: historyFlushInterval
+            writeFlushInterval: historyFlushInterval,
+            maintenanceInterval: historyMaintenanceInterval
         )
         memoryHistoryStore = MemoryHistoryStore(
             databaseURL: memoryHistoryDatabaseURL,
-            writeFlushInterval: historyFlushInterval
+            writeFlushInterval: historyFlushInterval,
+            maintenanceInterval: historyMaintenanceInterval
         )
         let metricHistoryStore = MetricHistoryStore(
             databaseURL: metricHistoryDatabaseURL,
-            writeFlushInterval: historyFlushInterval
+            writeFlushInterval: historyFlushInterval,
+            maintenanceInterval: historyMaintenanceInterval
         )
         self.metricHistoryStore = metricHistoryStore
         self.metricPersistence = metricPersistence ?? { samples, now in

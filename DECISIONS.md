@@ -4,7 +4,7 @@
 A SwiftUI app whose only scene is `Settings` created that window on every launch, and it kept re-rendering while hidden. It cost about 10 points of CPU. An empty `Settings` scene still opened an empty window, so the scene had to go. The menu bar item and dashboard panel were already AppKit-owned. We now build the main menu ourselves, because SwiftUI no longer supplies Quit or the text-editing shortcuts.
 
 ## 2026-11-01: Buffer history writes for 60 seconds and use WAL
-Writing every 2 seconds with a rollback journal and full syncs produced about 1.8 MB/s. Accepted cost: a crash or a failed flush can lose up to 60 seconds of history, since failed batches are dropped rather than retried, as they were before. Reads flush first, and a normal quit flushes and closes the databases.
+Writing every 2 seconds with a rollback journal and full syncs produced about 1.8 MB/s. Accepted cost: a crash or a failed flush can lose up to 60 seconds of history, since failed batches are dropped rather than retried, as they were before. Reads flush first, and a normal quit flushes and closes the databases. Later, disk writes still settled above budget, so rollups and expiry moved to every 10 minutes and WAL checkpoints to every 4000 pages; each WAL can reach about 16 MB.
 
 ## 2026-11-01: Stop persisting per-core and per-interface samples
 No chart reads their history, and they were about half of all metric rows. They remain available live. Existing rows expire through normal retention.
