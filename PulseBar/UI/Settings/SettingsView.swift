@@ -1,42 +1,41 @@
 import AppKit
 import SwiftUI
-import UniformTypeIdentifiers
 import PulseBarCore
 
 struct SettingsView: View {
     @ObservedObject var coordinator: AppCoordinator
     @ObservedObject var diagnosticsStore: PerformanceDiagnosticsStore
     @State private var selectedSection: SettingsSection? = .general
-    @State private var newSensorPresetName = ""
-    @State private var draggingDashboardCard: DashboardCardID?
 
     var body: some View {
-        NavigationSplitView {
-            List(SettingsSection.allCases, selection: $selectedSection) { section in
-                Label(section.title, systemImage: section.systemImage)
-                    .tag(section)
+        VStack(spacing: 0) {
+            HStack(spacing: 16) {
+                ForEach(SettingsSection.allCases) { section in
+                    Button(section.title) {
+                        selectedSection = section
+                    }
+                    .buttonStyle(.plain)
+                    .font(RailTheme.font(12, weight: selectedSection == section ? .semibold : .regular))
+                    .foregroundStyle(selectedSection == section ? RailTheme.accent : RailTheme.muted)
+                    .accessibilityAddTraits(selectedSection == section ? .isSelected : [])
+                }
+                Spacer(minLength: 0)
             }
-            .navigationSplitViewColumnWidth(min: 180, ideal: 190)
-            .scrollContentBackground(.hidden)
-            .background(DashboardPalette.windowBackground)
-        } detail: {
+            .frame(height: 44)
+            .padding(.horizontal, 20)
+
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     sectionContent
                 }
-                .padding(20)
+                .padding(.horizontal, 20)
+                .padding(.bottom, 20)
+                .frame(maxWidth: 640, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .scrollContentBackground(.hidden)
-            .background(
-                LinearGradient(
-                    colors: [DashboardPalette.canvasTop, DashboardPalette.canvasBottom],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-            )
-            .navigationTitle(selectedSection?.title ?? SettingsSection.general.title)
         }
+        .font(RailTheme.font(12))
+        .tint(RailTheme.accent)
         .foregroundStyle(DashboardPalette.primaryText)
     }
 
@@ -47,12 +46,6 @@ struct SettingsView: View {
             generalSection
         case .charts:
             chartsSection
-        case .dashboard:
-            dashboardSection
-        case .cpu:
-            cpuSection
-        case .memory:
-            memorySection
         case .temperature:
             temperatureSection
         case .alerts:
@@ -150,6 +143,26 @@ struct SettingsView: View {
                 )
             }
 
+            settingsCard("Processes and FPS") {
+                Stepper(
+                    "CPU processes shown: \(coordinator.cpuProcessCount)",
+                    value: $coordinator.cpuProcessCount,
+                    in: 3...12
+                )
+
+                Stepper(
+                    "Memory processes shown: \(coordinator.memoryProcessCount)",
+                    value: $coordinator.memoryProcessCount,
+                    in: 3...12
+                )
+
+                Toggle("Enable live compositor FPS capture", isOn: $coordinator.liveCompositorFPSEnabled)
+
+                Text("Turn this on only if you want true compositor FPS telemetry. macOS may ask for Screen Recording permission.")
+                    .font(.caption)
+                    .foregroundStyle(DashboardPalette.secondaryText)
+            }
+
             settingsCard("App Control") {
                 Text("Restart or quit PulseBar immediately.")
                     .font(.caption)
@@ -172,50 +185,6 @@ struct SettingsView: View {
                         coordinator.quitApplication()
                     }
                     Spacer(minLength: 0)
-                }
-            }
-        }
-    }
-
-    private var dashboardSection: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            settingsCard("Overview Layout") {
-                Picker("Preset", selection: $coordinator.dashboardLayout) {
-                    ForEach(DashboardLayoutMode.allCases, id: \.self) { layout in
-                        Text(layout.label).tag(layout)
-                    }
-                }
-
-                Picker("Density", selection: $coordinator.dashboardDensity) {
-                    ForEach(DashboardDensityMode.allCases, id: \.self) { density in
-                        Text(density.label).tag(density)
-                    }
-                }
-
-                Picker("Card Size", selection: $coordinator.dashboardCardSize) {
-                    ForEach(DashboardCardSizeMode.allCases, id: \.self) { size in
-                        Text(size.label).tag(size)
-                    }
-                }
-
-                Text(dashboardLayoutDescription)
-                    .font(.caption)
-                    .foregroundStyle(DashboardPalette.secondaryText)
-            }
-
-            settingsCard("Card Editor") {
-                ForEach(Array(coordinator.dashboardCardOrder.enumerated()), id: \.element) { index, card in
-                    dashboardCardEditorRow(card, index: index)
-                }
-
-                HStack {
-                    Text("\(coordinator.visibleDashboardCards.count) cards visible")
-                        .font(.caption)
-                        .foregroundStyle(DashboardPalette.secondaryText)
-                    Spacer()
-                    Button("Reset Layout") {
-                        coordinator.resetDashboardLayoutEditor()
-                    }
                 }
             }
         }
@@ -286,84 +255,6 @@ struct SettingsView: View {
         }
     }
 
-    private var cpuSection: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            settingsCard("Process and Layout") {
-                Stepper(
-                    "CPU Processes: \(coordinator.cpuProcessCount)",
-                    value: $coordinator.cpuProcessCount,
-                    in: 3...12
-                )
-
-                Toggle("Enable live compositor FPS capture", isOn: $coordinator.liveCompositorFPSEnabled)
-
-                Text("Turn this on only if you want true compositor FPS telemetry. macOS may ask for Screen Recording permission.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                ForEach(Array(coordinator.cpuMenuLayout.orderedSections.enumerated()), id: \.element) { index, section in
-                    HStack {
-                        Toggle(
-                            section.label,
-                            isOn: Binding(
-                                get: { isCPUSectionVisible(section) },
-                                set: { toggleCPUSection(section, isVisible: $0) }
-                            )
-                        )
-
-                        Spacer()
-
-                        Button("Up") {
-                            moveCPUSection(from: index, direction: -1)
-                        }
-                        .disabled(index == 0)
-
-                        Button("Down") {
-                            moveCPUSection(from: index, direction: 1)
-                        }
-                        .disabled(index == coordinator.cpuMenuLayout.orderedSections.count - 1)
-                    }
-                }
-            }
-        }
-    }
-
-    private var memorySection: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            settingsCard("Process and Layout") {
-                Stepper(
-                    "Memory Processes: \(coordinator.memoryProcessCount)",
-                    value: $coordinator.memoryProcessCount,
-                    in: 3...12
-                )
-
-                ForEach(Array(coordinator.memoryMenuLayout.orderedSections.enumerated()), id: \.element) { index, section in
-                    HStack {
-                        Toggle(
-                            section.label,
-                            isOn: Binding(
-                                get: { isMemorySectionVisible(section) },
-                                set: { toggleMemorySection(section, isVisible: $0) }
-                            )
-                        )
-
-                        Spacer()
-
-                        Button("Up") {
-                            moveMemorySection(from: index, direction: -1)
-                        }
-                        .disabled(index == 0)
-
-                        Button("Down") {
-                            moveMemorySection(from: index, direction: 1)
-                        }
-                        .disabled(index == coordinator.memoryMenuLayout.orderedSections.count - 1)
-                    }
-                }
-            }
-        }
-    }
-
     private var temperatureSection: some View {
         VStack(alignment: .leading, spacing: 18) {
             settingsCard("Sampling") {
@@ -400,73 +291,6 @@ struct SettingsView: View {
                 }
             }
 
-            settingsCard("Favorites and Presets") {
-                if coordinator.latestSensorChannels.isEmpty {
-                    Text("Favorite sensors become available after privileged sensors have been sampled.")
-                        .font(.caption)
-                        .foregroundStyle(DashboardPalette.secondaryText)
-                } else {
-                    ForEach(Array(coordinator.latestSensorChannels.prefix(12)), id: \.id) { sensor in
-                        Button {
-                            coordinator.toggleFavoriteSensor(id: sensor.id)
-                        } label: {
-                            HStack {
-                                Image(systemName: coordinator.favoriteSensorIDs.contains(sensor.id) ? "star.fill" : "star")
-                                    .foregroundStyle(coordinator.favoriteSensorIDs.contains(sensor.id) ? DashboardPalette.diskAccent : DashboardPalette.secondaryText)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(sensor.displayName)
-                                        .foregroundStyle(DashboardPalette.primaryText)
-                                    Text(sensor.category.label)
-                                        .font(.caption2)
-                                        .foregroundStyle(DashboardPalette.secondaryText)
-                                }
-                                Spacer()
-                                Text(TemperatureHistoryHelpers.valueText(for: sensor))
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(DashboardPalette.secondaryText)
-                            }
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-
-                Divider()
-
-                HStack {
-                    TextField("Preset name", text: $newSensorPresetName)
-                    Button("Save Favorites as Preset") {
-                        coordinator.saveSensorPreset(name: newSensorPresetName, sensorIDs: coordinator.favoriteSensorIDs)
-                        if !newSensorPresetName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            newSensorPresetName = ""
-                        }
-                    }
-                    .disabled(coordinator.favoriteSensorIDs.isEmpty || newSensorPresetName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-
-                if coordinator.sensorPresets.isEmpty {
-                    Text("No saved sensor presets yet.")
-                        .font(.caption)
-                        .foregroundStyle(DashboardPalette.secondaryText)
-                } else {
-                    ForEach(coordinator.sensorPresets, id: \.id) { preset in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(preset.name)
-                                Text("\(preset.sensorIDs.count) sensors")
-                                    .font(.caption)
-                                    .foregroundStyle(DashboardPalette.secondaryText)
-                            }
-                            Spacer()
-                            Button("Use") {
-                                coordinator.selectedSensorPresetID = preset.id
-                            }
-                            Button("Delete") {
-                                coordinator.deleteSensorPreset(id: preset.id)
-                            }
-                        }
-                    }
-                }
-            }
         }
     }
 
@@ -485,7 +309,7 @@ struct SettingsView: View {
             alertCard(
                 "Temperature Alert",
                 enabled: $coordinator.temperatureAlertEnabled,
-                thresholdText: "\(Int(coordinator.temperatureAlertThreshold)) C",
+                thresholdText: "\(Int(coordinator.temperatureAlertThreshold)) °C",
                 thresholdControl: AnyView(
                     Slider(value: $coordinator.temperatureAlertThreshold, in: 40...110, step: 1)
                 ),
@@ -563,6 +387,18 @@ struct SettingsView: View {
 
     private var diagnosticsSection: some View {
         VStack(alignment: .leading, spacing: 18) {
+            settingsCard("Temperature Sources") {
+                if coordinator.temperatureFeatureStore.privilegedSourceDiagnostics.isEmpty {
+                    Text("No diagnostics yet.")
+                        .font(.caption)
+                        .foregroundStyle(DashboardPalette.secondaryText)
+                } else {
+                    ForEach(Array(coordinator.temperatureFeatureStore.privilegedSourceDiagnostics.enumerated()), id: \.offset) { _, diagnostic in
+                        diagnosticsRow(diagnostic.source, diagnostic.message ?? (diagnostic.healthy ? "OK" : "Failed"))
+                    }
+                }
+            }
+
             settingsCard("Provider Failures") {
                 if coordinator.recentProviderFailures.isEmpty {
                     Text("No provider failures recorded in this session.")
@@ -612,13 +448,15 @@ struct SettingsView: View {
     }
 
     private func settingsCard<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(title)
-                .font(.headline)
-                .foregroundStyle(DashboardPalette.primaryText)
+        VStack(alignment: .leading, spacing: 10) {
+            RailSectionLabel(title: title.uppercased())
             content()
         }
-        .dashboardSurface(padding: 16, cornerRadius: 14)
+        .padding(.top, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .top) {
+            Rectangle().fill(RailTheme.line).frame(height: 1)
+        }
     }
 
     private func settingsAppActionButton(
@@ -645,70 +483,6 @@ struct SettingsView: View {
         .disabled(coordinator.isAppLifecycleTransitionInProgress)
         .help(helpText)
         .accessibilityLabel(helpText)
-    }
-
-    private func dashboardCardEditorRow(_ card: DashboardCardID, index: Int) -> some View {
-        HStack(spacing: 12) {
-            Toggle(
-                card.label,
-                isOn: Binding(
-                    get: { coordinator.dashboardCardVisibility[card] ?? true },
-                    set: { coordinator.setDashboardCard(card, isVisible: $0) }
-                )
-            )
-
-            Spacer()
-
-            Image(systemName: "line.3.horizontal")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(DashboardPalette.secondaryText)
-                .padding(.trailing, 2)
-                .onDrag {
-                    draggingDashboardCard = card
-                    return NSItemProvider(object: card.rawValue as NSString)
-                }
-
-            Button {
-                coordinator.moveDashboardCard(from: index, direction: -1)
-            } label: {
-                Image(systemName: "arrow.up")
-                    .frame(width: 22, height: 22)
-            }
-            .help("Move \(card.label) up")
-            .disabled(index == 0)
-
-            Button {
-                coordinator.moveDashboardCard(from: index, direction: 1)
-            } label: {
-                Image(systemName: "arrow.down")
-                    .frame(width: 22, height: 22)
-            }
-            .help("Move \(card.label) down")
-            .disabled(index == coordinator.dashboardCardOrder.count - 1)
-        }
-        .padding(.vertical, 6)
-        .padding(.horizontal, 10)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(DashboardPalette.insetFill.opacity(coordinator.dashboardCardVisibility[card] ?? true ? 0.82 : 0.42))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(DashboardPalette.divider, lineWidth: 1)
-                )
-        )
-        .onDrop(
-            of: [UTType.text.identifier],
-            delegate: DashboardCardDropDelegate(
-                item: card,
-                items: coordinator.dashboardCardOrder,
-                draggingItem: $draggingDashboardCard
-            ) { source, destination in
-                coordinator.moveDashboardCard(
-                    fromOffsets: IndexSet(integer: source),
-                    toOffset: destination > source ? destination + 1 : destination
-                )
-            }
-        )
     }
 
     private func alertCard(
@@ -767,17 +541,6 @@ struct SettingsView: View {
         }
     }
 
-    private var dashboardLayoutDescription: String {
-        switch coordinator.dashboardLayout {
-        case .cardDashboard:
-            return "Balanced Grid keeps the overview familiar while tightening spacing and hierarchy."
-        case .focusGrid:
-            return "Focus Grid gives major cards more room for diagnosis when you prefer larger summaries."
-        case .compactMatrix:
-            return "Compact Matrix fits more cards into the first viewport for frequent monitoring."
-        }
-    }
-
     private var temperatureModeDescription: String? {
         if coordinator.privilegedTemperatureEnabled {
             if coordinator.privilegedTemperatureHealthy {
@@ -786,50 +549,6 @@ struct SettingsView: View {
             return "Enhanced temperature mode will try direct IOHID on launch, reuse a running helper if one is already available, and otherwise stay in standard mode until you explicitly retry."
         }
         return "Standard mode uses macOS thermal state. Enable privileged mode for Celsius and fan RPM history."
-    }
-
-    private func isCPUSectionVisible(_ section: CPUMenuSectionID) -> Bool {
-        coordinator.cpuMenuLayout.visibleSections.contains(section)
-    }
-
-    private func toggleCPUSection(_ section: CPUMenuSectionID, isVisible: Bool) {
-        if !isVisible && coordinator.cpuMenuLayout.visibleSections.count <= 1 {
-            return
-        }
-        var layout = coordinator.cpuMenuLayout
-        layout.setHidden(!isVisible, for: section)
-        coordinator.cpuMenuLayout = layout
-    }
-
-    private func moveCPUSection(from index: Int, direction: Int) {
-        var layout = coordinator.cpuMenuLayout
-        let destination = index + direction
-        guard destination >= 0, destination < layout.orderedSections.count else { return }
-        layout.orderedSections.swapAt(index, destination)
-        layout.reconcile()
-        coordinator.cpuMenuLayout = layout
-    }
-
-    private func isMemorySectionVisible(_ section: MemoryMenuSectionID) -> Bool {
-        coordinator.memoryMenuLayout.visibleSections.contains(section)
-    }
-
-    private func toggleMemorySection(_ section: MemoryMenuSectionID, isVisible: Bool) {
-        if !isVisible && coordinator.memoryMenuLayout.visibleSections.count <= 1 {
-            return
-        }
-        var layout = coordinator.memoryMenuLayout
-        layout.setHidden(!isVisible, for: section)
-        coordinator.memoryMenuLayout = layout
-    }
-
-    private func moveMemorySection(from index: Int, direction: Int) {
-        var layout = coordinator.memoryMenuLayout
-        let destination = index + direction
-        guard destination >= 0, destination < layout.orderedSections.count else { return }
-        layout.orderedSections.swapAt(index, destination)
-        layout.reconcile()
-        coordinator.memoryMenuLayout = layout
     }
 
     private func millisecondsText(_ value: Double) -> String {
@@ -943,38 +662,9 @@ private extension MenuBarMetricColor {
     }
 }
 
-private struct DashboardCardDropDelegate: DropDelegate {
-    let item: DashboardCardID
-    let items: [DashboardCardID]
-    @Binding var draggingItem: DashboardCardID?
-    let onMove: (_ source: Int, _ destination: Int) -> Void
-
-    func performDrop(info: DropInfo) -> Bool {
-        draggingItem = nil
-        return true
-    }
-
-    func dropUpdated(info: DropInfo) -> DropProposal? {
-        DropProposal(operation: .move)
-    }
-
-    func dropEntered(info: DropInfo) {
-        guard let draggingItem,
-              draggingItem != item,
-              let source = items.firstIndex(of: draggingItem),
-              let destination = items.firstIndex(of: item) else {
-            return
-        }
-        onMove(source, destination)
-    }
-}
-
 private enum SettingsSection: String, CaseIterable, Identifiable {
     case general
     case charts
-    case dashboard
-    case cpu
-    case memory
     case temperature
     case alerts
     case diagnostics
@@ -987,14 +677,8 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
             return "General"
         case .charts:
             return "Charts"
-        case .dashboard:
-            return "Dashboard"
-        case .cpu:
-            return "CPU"
-        case .memory:
-            return "Memory"
         case .temperature:
-            return "Temperature"
+            return "Sensors"
         case .alerts:
             return "Alerts"
         case .diagnostics:
@@ -1008,12 +692,6 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
             return "slider.horizontal.3"
         case .charts:
             return "chart.xyaxis.line"
-        case .dashboard:
-            return "rectangle.grid.2x2"
-        case .cpu:
-            return "cpu"
-        case .memory:
-            return "memorychip"
         case .temperature:
             return "thermometer.medium"
         case .alerts:

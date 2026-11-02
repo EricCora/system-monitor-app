@@ -14,3 +14,11 @@ Keeping the SwiftUI tree alive would repeat the hidden Settings window problem, 
 
 ## 2026-11-01: Publish slow providers separately
 A tick publishes whatever has arrived by a 250 ms deadline. Later providers publish as their own batch with the tick's timestamp, and a provider still running is skipped on the next tick so it can't pile up.
+
+## 2026-11-01: Replace the dashboard with a menu bar panel and rail window
+The owner chose direction B7 from a design canvas: a monospaced instrument look with a rail of metrics and one focused screen. Quick glances go to a small panel and detail to a separate window, in both light and dark. Overview is gone because the rail always shows all six metrics. Colour means selection or data; red means attention.
+
+Dropped from the UI: Overview cards and their layout settings, per-section ordering for CPU and Memory, sensor favorites and presets (which only fed Overview), and hover previews, since charts now open on click. Saved values for these stay, so restoring any of them is possible.
+
+## 2026-11-01: Take rail content off the SwiftUI graph while the window can't be seen
+A live window keeps its stores publishing even when covered or minimized, the same cost as the old hidden Settings window. So the window shows a blank background unless it's on screen, and closing it releases it.

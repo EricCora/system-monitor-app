@@ -58,18 +58,16 @@
 
 - `UI/`
   - Menu bar summary v2 with compact / balanced / dense layouts and per-metric text, icon, or sparkline rendering
-  - Overview-first popover navigation with `Overview`, `CPU`, `Memory`, `Battery`, `Network`, `Temperature`, `Disk`, and `Settings` sections
-  - `Overview` renders a scan-focused summary strip plus the customizable card dashboard (CPU & GPU, Memory, Battery, Network, Disk, Sensors) with shared adaptive primitives, hero values, compact gauges, and short supporting lists
-  - Detailed sections reuse the existing CPU/memory/battery/network/temperature/disk module views, chart-window pickers, and detached-pane hover/pin interactions, now themed with the same shared adaptive palette used by `Overview`
-  - Sensors overview card supports favorites-first curation, preset switching, and a direct drill-down into the restored temperature detail surface
-  - Dashboard cards reuse prepared compact CPU/memory/network/battery/temperature surface models rather than rebuilding large live charts every tick
+  - Menu bar panel (`UI/Rail/QuickPanelView`) opening a full window (`UI/Rail/RailWindowView`) with a rail of CPU, Memory, Temperature, Network, Disk and Battery, plus Settings. The window title is only `PulseBar Settings` on the Settings screen.
+  - Rail rows and warning states come from `App/Services/RailStatus.swift` (`RailRowsBuilder`, `RailStatusPolicy`); theme colours and shared controls are in `UI/Rail/RailPrimitives.swift`.
+  - Metric screens (`UI/Rail/RailMetricScreens`, `RailTemperatureScreen`) share one layout: heading and time range, one chart, then metric detail. CPU, Memory and Temperature rows open detached zoomable panes on click.
+  - Compact surfaces reuse prepared CPU/memory/network/battery/temperature models rather than rebuilding large live charts every tick
   - Shared chart rendering through `ChartSeriesPipeline`, `PreparedTimeSeriesChartModel`, `ChartRenderSemantics` (segment grouping rules shared by full + mini charts), `DashboardTimeSeriesChart` (full-size Swift Charts marks), and `DashboardMiniChart` (Canvas sparklines / compact CPU / menu bar graphs). Modes: stacked CPU usage, baseline area + line, bidirectional bars, or line-only compare. Theme via `DashboardChartTheme` / `DashboardPalette` (default area opacity `0.32`).
   - Detached CPU/memory/temperature panes share `DetachedMetricsPaneShell`, `DetachedPaneChartSection`, and `DetachedPaneLayout` content-sized panel frames (not parent-window height). Pane style (chart height, empty-state min height) flows through `EnvironmentValues.detachedPaneStyle` from the active pane target. Shell: window picker, tools strip, zoom/unpin/close, optional accessory toolbar; pin survives app deactivate; CPU pin syncs `compactCPUChartWindow` → `selectedCPUHistoryWindow`.
-  - Tab chrome primitives: `HoverDetachSection`, `ChartTabToolbar`, `DashboardTabSection`, `ProcessListSection`; CPU/Memory/Temperature tabs use `ChartTabToolbar` for window + smoothing/grid controls.
   - Minor grid is plot-background overlay only in `DashboardTimeSeriesChart` / `DashboardMiniChart` (no duplicate dashed axis grid marks).
   - Detached chart viewport overlays (sanitization boundary, stable series identity, shared y-domain policy, view-level LPF smoothing, shared hover/zoom interactions)
   - Temperature detail view combines always-available thermal-state history with aggregate primary/maximum temperature traces when metric history exists, while the sensor list presents per-group max/avg/min rows backed by raw privileged/hydrated channels and a detached aggregate comparison pane
-  - Full sidebar-based settings window for detailed configuration of profiles, dashboard layout/order/visibility/density, chart readability, menu bar display styles, alerts, and sensor presets
+  - Settings is a rail screen with General, Charts, Sensors, Alerts and Diagnostics sections.
 
 ## Data Flow
 
@@ -89,7 +87,7 @@
 14. Latest privileged channels are persisted into `TemperatureHistoryStore` (SQLite) for long-window sensor chart queries, while a separate latest-temperature snapshot is stored in `UserDefaults` for quiet startup hydration.
 15. Batch is sent to `AlertEngine` for multi-rule evaluation; alert results are mirrored into `AlertDeliveryCenter` so alerts remain visible during `swift run`.
 16. `TelemetryStore` publishes latest values, provider failures, history revision tokens, privileged status, channel diagnostics, fan parity gate state, recent alerts, and process status.
-17. The popover dashboard and menu bar observe narrower surface stores. The menu bar item observes only `MenuBarSummaryStore`, which publishes real changes; `AppCoordinator.objectWillChange` is sent per batch only while the dashboard or Settings is visible, and neither keeps live SwiftUI content while hidden. Detached CPU/memory panes call `AppCoordinator.cpuHistorySnapshot(window:)` / `memoryHistorySnapshot(window:)` once per refresh (not N× per-series `metricHistorySeries`), build `PreparedTimeSeriesChartModel` factories per chart kind, and coalesce updates during hover/zoom interaction.
+17. The panel, window and menu bar observe narrower surface stores. The menu bar item observes only `MenuBarSummaryStore`, which publishes real changes; `AppCoordinator.objectWillChange` is sent per batch only while the panel or full window is on screen, and neither keeps live SwiftUI content while hidden. Detached CPU/memory panes call `AppCoordinator.cpuHistorySnapshot(window:)` / `memoryHistorySnapshot(window:)` once per refresh (not N× per-series `metricHistorySeries`), build `PreparedTimeSeriesChartModel` factories per chart kind, and coalesce updates during hover/zoom interaction.
 18. `PowerSourceMonitor` transitions can update the active profile through `SettingsController` auto-switch rules.
 
 ## Thread Model

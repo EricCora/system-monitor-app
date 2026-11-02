@@ -31,10 +31,11 @@
 ## Performance Guardrails
 
 - Sampling runs on async tasks, not the UI thread.
+- History-backed charts on Memory and Temperature reload about every 20 s at the default rate, because each query flushes buffered history.
 - Idle budget, checked by `scripts/perf_budget.py`: at most 5% of a core, 150 KB/s of disk writes and 70 MB of memory, with the dashboard and Settings closed.
 - The app starts from AppKit, because a SwiftUI `App` whose only scene is `Settings` creates that window at launch. Do not reintroduce a SwiftUI scene.
-- Hidden surfaces do no SwiftUI work: closing Settings releases its window, and hiding the dashboard keeps the panel but removes its content.
-- The menu bar item draws from `MenuBarSummaryStore`, which publishes only real changes. `AppCoordinator.objectWillChange` is sent per batch only while the dashboard or Settings is visible.
+- Hidden surfaces do no SwiftUI work: closing the full window releases it, covering or minimizing it swaps its content for a blank background, and hiding the menu bar panel keeps the panel but removes its content.
+- The menu bar item draws from `MenuBarSummaryStore`, which publishes only real changes. `AppCoordinator.objectWillChange` is sent per batch only while the panel or full window is on screen.
 - A sampling tick publishes what has arrived within 250 ms. Later providers publish as their own batch, and a provider still running is skipped on the next tick.
 - `AppCoordinator.handle(batch:)` updates the UI before alerts and persistence. Blocking subprocess calls go through `ProcessListProviderSupport.runBlocking` to stay off the Swift cooperative pool.
 - History stores buffer for 60 s, flush before any read and on quit, and drop a failed batch. They use WAL with `synchronous=NORMAL` while running, and `close()` returns the file to rollback mode so read-only tools can open it.
@@ -43,7 +44,7 @@
 - Free-space reads are cached for 60 s. `IOHIDTemperatureDataSource` keeps its client and sensor names, and refreshes the sensor list every 60 s.
 - Chart input is downsampled to avoid heavy redraws.
 - Windowed retrieval is bounded by ring-buffer capacity.
-- Dashboard navigation uses a segmented control instead of `TabView` to avoid popover tab focus/interaction glitches on some macOS menu-bar runtimes.
+- Rail navigation uses plain buttons with single-key shortcuts. These only fire while the window is key and no text field has focus.
 - Privileged temperature collection is throttled with cache (`5s`) and retry backoff (`5s`, `15s`, `30s`, `60s`) after failures.
 - App-helper socket client uses bounded send/receive timeouts (`25s`) to avoid indefinite hangs during slower privileged reads.
 - Enabling privileged mode and tapping retry both trigger an immediate privileged probe attempt.
@@ -82,3 +83,10 @@ All failures degrade to standard thermal-state tracking while the app remains op
 
 - Direct fan write/control is explicitly deferred.
 - Any future implementation requires safety-gate criteria and public/system interface validation before code-level control paths are added.
+
+## Rail UI Notes
+
+- `RailTheme` holds light and dark values; `DashboardPalette` maps onto it for shared chart and pane code. `RailDesignTests` checks 4.5:1 text contrast in both.
+- Warning thresholds live in `RailStatusPolicy`: memory pressure 75/90%, disk free 10/3 GB or a failing SMART status, battery 20/10% while not charging, and serious or critical thermal state.
+- `UnitsFormatter` still prints `C` and `Zero`; rail screens format through `RailFormat`.
+- Dashboard layout, card order, section layout, sensor favorites and presets remain in saved settings, but no screen uses them now.

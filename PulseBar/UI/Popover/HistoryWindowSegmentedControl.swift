@@ -146,7 +146,7 @@ private struct ChartWindowChip: View {
                     alignment: .center
                 )
                 .background(backgroundColor, in: Capsule())
-                .foregroundStyle(selection == option ? Color.white : DashboardPalette.primaryText)
+                .foregroundStyle(selection == option ? RailTheme.onAccent : DashboardPalette.primaryText)
                 .overlay(
                     Capsule()
                         .strokeBorder(borderColor, lineWidth: selection == option ? 0 : 1)

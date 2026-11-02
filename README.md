@@ -7,7 +7,7 @@ It is an original implementation inspired by iStat-style capabilities, with no c
 
 Implemented in this repo:
 - Menu bar summary v2 with compact / balanced / dense layouts, per-metric text, icon, or sparkline rendering, a configurable color palette, and a stacked battery icon with percentage and estimated time remaining; Settings can show any subset (including none, while retaining a PulseBar dashboard glyph)
-- Overview-first popover with a scan-focused summary strip, customizable card dashboard, and restored detailed CPU, Memory, Battery, Network, Temperature, Disk, and Settings sections
+- Menu bar panel with six metrics, trends and top processes; a click opens the full window, a rail of metrics plus Settings with one focused screen each (keys `c m t n d b` and `,`)
 - Unified chart windows across compact tabs and detached panes: 15m / 1h / 6h / 1d / 1w / 1mo, with optional minor gridlines and view-level LPF smoothing
 - Persistent chart history across launches with shared chart-window rollups for metric, memory, and temperature history
 - Compact 30-day persistence for metric, memory, and temperature history: the latest six hours retain individual samples; older history uses one-minute summaries while preserving offline gaps between sessions
@@ -16,11 +16,11 @@ Implemented in this repo:
 - Temperature monitoring:
   - standard mode via `ProcessInfo.thermalState` (no privileges)
   - privileged mode via helper source chain: IOHID temperature sensors + AppleSMC fan probe + `powermetrics` fallback
-  - Sensors overview card with favorites-first curation and a direct drill-down into the restored temperature detail surface with compact per-group max/avg/min rows, detached aggregate compare panes, shared chart windows, drag-to-zoom, and double-click reset
+  - Temperature screen lists sensor groups hottest first, with every sensor one step away, comparison, zoomable chart panes with drag-to-zoom and double-click reset
   - Temperature detail tab now keeps thermal-state history visible in standard mode and shows aggregate primary/maximum traces whenever those metric histories exist, even if privileged per-sensor channels are unavailable
 - last-known privileged temperature snapshot persists across relaunches so quiet startup still shows sensors without triggering admin prompts
-- Shared adaptive light/dark palette now applies across overview, detailed tabs, detached panes, chart controls, and settings so the popover no longer switches between polished and washed-out surfaces
-- Dashboard cards reuse prepared rolling render models rather than rebuilding live Swift Charts for every refresh
+- Light and dark themes follow the macOS appearance setting across the panel, window, detached panes, chart controls and Settings; red marks only metrics that need attention
+- Compact surfaces reuse prepared rolling render models rather than rebuilding live Swift Charts for every refresh
 - Startup latest-sample hydration uses a maintained latest-metric cache table instead of grouping the full metric history database on launch
 - Profiles: Quiet / Balanced / Performance / Custom
 - Power-source auto-switch rules (AC and Battery profile mapping)
@@ -66,7 +66,7 @@ swift run PulseBarApp
 PulseBar uses `SMAppService.mainApp`.
 - In debug and unsigned contexts, registration may fail depending on launch location and signing.
 - The Settings screen surfaces success/failure status text.
-- App Control is available from Settings and the menu-bar dashboard; dashboard restart/quit controls confirm once before closing, and restart reopens the current app bundle or development executable.
+- App Control (restart and quit) is available from Settings.
 
 ## Privileged Metrics (Optional Mode)
 Privileged temperature sampling is enabled by default for local personal builds.

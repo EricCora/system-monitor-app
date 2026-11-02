@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import PulseBarCore
 import SwiftUI
 
 /// Geometry helpers used by the AppKit-owned menu-bar dashboard panel.
@@ -243,7 +244,7 @@ final class MenuBarPanelController: NSObject {
         coordinator.setDashboardVisible(true)
         dashboardPresentation.isPresented = true
 
-        let panelSize = NSSize(width: 860, height: 720)
+        let panelSize = QuickPanelView.size
         panel.setContentSize(panelSize)
 
         guard let statusButtonFrame = screenFrame(for: button) else {
@@ -288,11 +289,14 @@ final class MenuBarPanelController: NSObject {
         let hostingController = NSHostingController(
             rootView: DashboardPanelRoot(
                 presentation: dashboardPresentation,
-                coordinator: coordinator
+                coordinator: coordinator,
+                onOpen: { [weak self] section in
+                    self?.openFullWindow(section: section)
+                }
             )
         )
         let panel = PulseBarDashboardPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 860, height: 720),
+            contentRect: NSRect(origin: .zero, size: QuickPanelView.size),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: true
@@ -308,6 +312,11 @@ final class MenuBarPanelController: NSObject {
         panel.hasShadow = true
 
         self.panel = panel
+    }
+
+    private func openFullWindow(section: DashboardSection) {
+        coordinator.showFullWindow(section: section)
+        hideDashboard()
     }
 
     private func screenFrame(for button: NSStatusBarButton) -> NSRect? {
@@ -326,19 +335,21 @@ private final class DashboardPresentation: ObservableObject {
 private struct DashboardPanelRoot: View {
     @ObservedObject var presentation: DashboardPresentation
     let coordinator: AppCoordinator
+    let onOpen: (DashboardSection) -> Void
 
     var body: some View {
         Group {
             if presentation.isPresented {
-                DashboardView(
+                QuickPanelView(
                     coordinator: coordinator,
-                    statusStore: coordinator.dashboardStatusStore
+                    processesStore: coordinator.cpuProcessesSurfaceStore,
+                    onOpen: onOpen
                 )
             } else {
                 Color.clear
             }
         }
-        .frame(minWidth: 860, minHeight: 720)
+        .frame(width: QuickPanelView.size.width, height: QuickPanelView.size.height)
     }
 }
 

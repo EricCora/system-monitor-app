@@ -125,20 +125,23 @@ final class AppCoordinator: ObservableObject {
     let menuBarSummaryStore: MenuBarSummaryStore
 
     private var cancellables = Set<AnyCancellable>()
-    private var dashboardVisible = false
+    private var quickPanelVisible = false
+    private var dashboardVisible: Bool { quickPanelVisible || isFullWindowOnScreen }
     private var cpuProcessPollingTask: Task<Void, Never>?
     private var memoryProcessPollingTask: Task<Void, Never>?
     private var fpsStatusPollingTask: Task<Void, Never>?
     private var privilegedTemperatureRefreshTask: Task<Void, Never>?
     private var startupTask: Task<Void, Never>?
-    private var settingsWindowController: NSWindowController?
-    private var settingsWindowCloseObserver: NSObjectProtocol?
+    private var fullWindowController: NSWindowController?
+    private var fullWindowObservers: [NSObjectProtocol] = []
     private var privilegedTemperaturePausedUntilRetry = false
     private var directTemperatureRuntimeState: DirectTemperatureRuntimeState?
     @Published private var appLifecycleTransitionInProgress = false
 
     @Published var launchAtLoginStatusMessage: String?
     @Published private(set) var dashboardSection: DashboardSection = .overview
+    /// False while the full window is closed, minimized or fully covered.
+    @Published private(set) var isFullWindowOnScreen = false
     @Published private(set) var temperatureCompareSelectionRevision = 0
 
     init(
@@ -922,6 +925,7 @@ final class AppCoordinator: ObservableObject {
     func setDashboardSection(_ section: DashboardSection) {
         guard dashboardSection != section else { return }
         dashboardSection = section
+        fullWindowController?.window?.title = Self.fullWindowTitle(for: section)
         performanceDiagnosticsStore.updateSurfaceActivitySummary(surfaceActivitySummary)
     }
 
@@ -934,9 +938,20 @@ final class AppCoordinator: ObservableObject {
     }
 
     func setDashboardVisible(_ visible: Bool) {
-        dashboardVisible = visible
-        cpuUsageSurfaceStore.setRenderingActive(visible)
-        cpuLoadSurfaceStore.setRenderingActive(visible)
+        quickPanelVisible = visible
+        applySurfaceVisibility()
+    }
+
+    /// Keeps the full window's content off the SwiftUI graph while it can't be seen.
+    func setFullWindowOnScreen(_ onScreen: Bool) {
+        guard isFullWindowOnScreen != onScreen else { return }
+        isFullWindowOnScreen = onScreen
+        applySurfaceVisibility()
+    }
+
+    private func applySurfaceVisibility() {
+        cpuUsageSurfaceStore.setRenderingActive(dashboardVisible)
+        cpuLoadSurfaceStore.setRenderingActive(dashboardVisible)
         reevaluatePresentationSchedulers()
     }
 
@@ -1006,6 +1021,14 @@ final class AppCoordinator: ObservableObject {
         case .temperature:
             return Array(temperatureFeatureStore.primarySamples.suffix(24)).map(\.value)
         }
+    }
+
+    func railRows() -> [RailMetricRow] {
+        RailRowsBuilder.rows(
+            latestSamples: latestSamples,
+            thermalState: latestThermalState(),
+            throughputUnit: throughputUnit
+        )
     }
 
     func menuBarSummarySnapshot() -> MenuBarSummarySnapshot {
@@ -1094,50 +1117,65 @@ final class AppCoordinator: ObservableObject {
         await powerSourceMonitor.stop()
     }
 
-    var hasLiveSettingsWindow: Bool { settingsWindowController != nil }
+    var hasLiveFullWindow: Bool { fullWindowController != nil }
 
     func showFullSettingsWindow() {
-        if settingsWindowController == nil {
-            let content = SettingsView(
-                coordinator: self,
-                diagnosticsStore: performanceDiagnosticsStore
+        showFullWindow(section: .settings)
+    }
+
+    func showFullWindow(section: DashboardSection) {
+        setDashboardSection(section)
+
+        if fullWindowController == nil {
+            let hostingController = NSHostingController(
+                rootView: RailWindowView(coordinator: self, diagnosticsStore: performanceDiagnosticsStore)
             )
-            let hostingController = NSHostingController(rootView: content)
             let window = NSWindow(contentViewController: hostingController)
-            window.title = "PulseBar Settings"
-            window.setContentSize(NSSize(width: 920, height: 760))
-            window.minSize = NSSize(width: 760, height: 640)
+            window.title = Self.fullWindowTitle(for: section)
+            window.setContentSize(NSSize(width: 960, height: 680))
+            window.minSize = NSSize(width: 860, height: 600)
             window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
             window.isReleasedWhenClosed = false
             window.center()
-            settingsWindowController = NSWindowController(window: window)
-            settingsWindowCloseObserver = NotificationCenter.default.addObserver(
-                forName: NSWindow.willCloseNotification,
-                object: window,
-                queue: .main
-            ) { [weak self] _ in
-                DispatchQueue.main.async {
+            fullWindowController = NSWindowController(window: window)
+
+            let center = NotificationCenter.default
+            fullWindowObservers = [
+                center.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            self?.releaseFullWindow()
+                        }
+                    }
+                },
+                center.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main) { [weak self, weak window] _ in
                     MainActor.assumeIsolated {
-                        self?.releaseSettingsWindow()
+                        guard let window else { return }
+                        self?.setFullWindowOnScreen(window.occlusionState.contains(.visible))
                     }
                 }
-            }
+            ]
         }
 
-        settingsWindowController?.showWindow(nil)
-        settingsWindowController?.window?.makeKeyAndOrderFront(nil)
+        setFullWindowOnScreen(true)
+        fullWindowController?.showWindow(nil)
+        fullWindowController?.window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private static func fullWindowTitle(for section: DashboardSection) -> String {
+        section == .settings ? "PulseBar Settings" : "PulseBar"
     }
 
     /// A closed window's hosting view would otherwise keep observing the
     /// coordinator and re-rendering on every sample.
-    private func releaseSettingsWindow() {
-        if let settingsWindowCloseObserver {
-            NotificationCenter.default.removeObserver(settingsWindowCloseObserver)
-        }
-        settingsWindowCloseObserver = nil
-        settingsWindowController?.window?.contentViewController = nil
-        settingsWindowController = nil
+    private func releaseFullWindow() {
+        fullWindowObservers.forEach { NotificationCenter.default.removeObserver($0) }
+        fullWindowObservers = []
+        setFullWindowOnScreen(false)
+        fullWindowController?.window?.contentViewController = nil
+        fullWindowController = nil
+        resetDashboardSectionForPresentation()
     }
 
     private func bindServiceChanges() {
@@ -1218,7 +1256,7 @@ final class AppCoordinator: ObservableObject {
         // Surface stores update their own views. The menu bar has its own store,
         // and coordinator observers only exist while a surface is on screen.
         refreshMenuBarSummary()
-        if dashboardVisible || settingsWindowController != nil {
+        if dashboardVisible {
             objectWillChange.send()
         }
 

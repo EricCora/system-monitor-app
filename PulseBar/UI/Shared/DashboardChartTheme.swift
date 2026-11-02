@@ -97,8 +97,8 @@ enum DashboardChartTheme {
 }
 
 extension DashboardPalette {
-    static let cpuUserAccent = Color(red: 0.00, green: 0.68, blue: 0.94)
-    static let cpuSystemAccent = Color(red: 1.00, green: 0.23, blue: 0.19)
+    static var cpuUserAccent: Color { RailTheme.accent }
+    static var cpuSystemAccent: Color { RailTheme.secondarySeries }
 
     static var memoryChartAccent: Color { memoryAccent.opacity(0.92).saturated(by: 1.08) }
     static var networkChartAccent: Color { networkAccent.saturated(by: 1.10) }

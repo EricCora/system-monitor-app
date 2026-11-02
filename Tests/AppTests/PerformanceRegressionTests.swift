@@ -16,12 +16,12 @@ final class PerformanceRegressionTests: XCTestCase {
         _ = NSApplication.shared
         let coordinator = makeCoordinator()
         coordinator.showFullSettingsWindow()
-        XCTAssertTrue(coordinator.hasLiveSettingsWindow)
+        XCTAssertTrue(coordinator.hasLiveFullWindow)
 
         let window = try XCTUnwrap(NSApp.windows.first { $0.title == "PulseBar Settings" })
         window.close()
 
-        let released = await condition(within: 2) { !coordinator.hasLiveSettingsWindow }
+        let released = await condition(within: 2) { !coordinator.hasLiveFullWindow }
         XCTAssertTrue(released, "a closed Settings window must not keep observing telemetry")
     }
 
