@@ -14,7 +14,7 @@
 ## High-Level Components
 
 - `App/`
-  - `PulseBarApp.swift`: `MenuBarExtra` app entry
+  - `PulseBarApp.swift`: AppKit entry point and main menu (no SwiftUI `App` or scenes, see `DECISIONS.md`)
   - `AppCoordinator.swift`: thin composition root that wires services, providers, sampling, alerts, launch-at-login, persistent history hydration, dashboard/menu bar presentation stores, compact-surface caches, and detached-pane history snapshots
   - `Services/SettingsController.swift`: profile-controlled settings ownership, per-surface chart-window persistence, dashboard/menu bar preferences, sensor favorites/presets, visible-window preferences, and alert/profile rules
   - `Services/TelemetryStore.swift`: presentation-layer latest values, revisions, provider failures, process lists, GPU/FPS summaries, alerts, and privileged temperature status
@@ -74,7 +74,7 @@
 ## Data Flow
 
 1. `SamplingEngine` ticks at configured global interval (`1s...10s`, default `2s`).
-2. Providers sample concurrently and `SamplingEngine` captures both successful samples and per-provider failures.
+2. Providers sample concurrently and `SamplingEngine` captures both successful samples and per-provider failures. A tick publishes what has arrived within 250 ms; later providers publish as their own batch, and a provider still running is skipped on the next tick.
 3. Standard thermal-state samples are always available.
 4. If enhanced temperature mode is enabled, the app first attempts a direct app-side IOHID temperature probe on launch.
 5. If direct IOHID is unavailable, app-side data source checks for an already-running helper in a user-scoped runtime directory and only launches with elevation on explicit retry/enable.
@@ -82,14 +82,14 @@
 7. Helper validates the connecting peer UID before serving requests, then returns rich channel payloads plus source diagnostics and active source chain metadata.
 8. Direct IOHID or helper-backed Celsius samples both flow through the same live telemetry/snapshot pipeline, so overview and detail surfaces stay source-agnostic.
 9. Privileged enable/retry actions trigger an immediate probe attempt to reduce status latency.
-10. Batch is appended to `TimeSeriesStore` for low-latency in-memory use and to `MetricHistoryStore` for persistent chart history.
+10. Batch is appended to `TimeSeriesStore` for low-latency in-memory use. `AppCoordinator` then updates the UI first, and only afterwards runs alerts and appends to `MetricHistoryStore`, which buffers writes for 60 s (reads flush first) and skips live-only per-core and per-interface samples.
 11. `MetricHistoryStore` maintains a small `latest_metric_samples` cache table so startup hydration can restore newest persisted values without grouping the full metric history table, and applies one-time data cleanup when a metric's stored semantics change.
 12. `AppCoordinator` snapshots memory composition into `MemoryHistoryStore`, updates feature-scoped dashboard/menu bar stores, refreshes dashboard-only context (network identity and battery energy summaries), and keeps compact rolling CPU/Battery/Network/Disk series warm without re-querying SQLite on every visible tick.
 13. CPU and memory process polling are driven by actual surface visibility with their own cadence, rather than piggybacking on the global sample loop.
 14. Latest privileged channels are persisted into `TemperatureHistoryStore` (SQLite) for long-window sensor chart queries, while a separate latest-temperature snapshot is stored in `UserDefaults` for quiet startup hydration.
 15. Batch is sent to `AlertEngine` for multi-rule evaluation; alert results are mirrored into `AlertDeliveryCenter` so alerts remain visible during `swift run`.
 16. `TelemetryStore` publishes latest values, provider failures, history revision tokens, privileged status, channel diagnostics, fan parity gate state, recent alerts, and process status.
-17. The popover dashboard and menu bar observe narrower surface stores. Detached CPU/memory panes call `AppCoordinator.cpuHistorySnapshot(window:)` / `memoryHistorySnapshot(window:)` once per refresh (not N× per-series `metricHistorySeries`), build `PreparedTimeSeriesChartModel` factories per chart kind, and coalesce updates during hover/zoom interaction.
+17. The popover dashboard and menu bar observe narrower surface stores. The menu bar item observes only `MenuBarSummaryStore`, which publishes real changes; `AppCoordinator.objectWillChange` is sent per batch only while the dashboard or Settings is visible, and neither keeps live SwiftUI content while hidden. Detached CPU/memory panes call `AppCoordinator.cpuHistorySnapshot(window:)` / `memoryHistorySnapshot(window:)` once per refresh (not N× per-series `metricHistorySeries`), build `PreparedTimeSeriesChartModel` factories per chart kind, and coalesce updates during hover/zoom interaction.
 18. `PowerSourceMonitor` transitions can update the active profile through `SettingsController` auto-switch rules.
 
 ## Thread Model

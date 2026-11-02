@@ -39,8 +39,9 @@ final class PerformanceRegressionTests: XCTestCase {
         await store.append(samples: [metric(.cpuTotalPercent, at: start, value: 42)], now: start)
         await store.close()
 
-        XCTAssertEqual(try rowCount(in: "metric_samples", at: url), 1)
+        // Check first: opening a WAL database read-only recreates its sidecars.
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.path + "-wal"))
+        XCTAssertEqual(try rowCount(in: "metric_samples", at: url), 1)
     }
 
     func testMetricHistorySkipsLiveOnlyMetrics() async throws {

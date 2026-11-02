@@ -26,7 +26,7 @@ public actor ProcessCPUProvider {
         }
 
         do {
-            let output = try processRunner()
+            let output = try await ProcessListProviderSupport.runBlocking(processRunner)
             let parsed = Self.parsePSOutput(output, maxEntries: maxEntries)
             cachedSnapshot = (date, parsed)
             lastErrorMessage = nil

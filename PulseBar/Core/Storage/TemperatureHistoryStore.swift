@@ -10,9 +10,15 @@ public actor TemperatureHistoryStore {
     private var lastVacuumAt = Date.distantPast
     private var startupErrorMessage: String?
     private var lastFailureWasRead = false
+    private let writeFlushInterval: TimeInterval
+    private var pendingChannels: [SensorReading] = []
+    private var lastFlushAt: Date
+    private var isClosed = false
 
     public init(databaseURL: URL? = nil, initialMaintenanceNow: Date = Date(), writeFlushInterval: TimeInterval = 0) {
         self.databaseURL = databaseURL
+        self.writeFlushInterval = writeFlushInterval
+        self.lastFlushAt = initialMaintenanceNow
         do {
             let resolvedURL = try Self.resolveDatabaseURL(explicit: databaseURL)
             self.databaseURL = resolvedURL
@@ -44,8 +50,21 @@ public actor TemperatureHistoryStore {
         startupErrorMessage
     }
 
+    /// Buffers readings and writes them once per `writeFlushInterval`. Reads flush first.
     public func append(channels: [SensorReading], now: Date = Date()) {
-        guard !channels.isEmpty else { return }
+        guard !channels.isEmpty, !isClosed else { return }
+        pendingChannels.append(contentsOf: channels)
+        if HistoryStoreSQLite.isFlushDue(now: now, lastFlushAt: lastFlushAt, interval: writeFlushInterval) {
+            flush(now: now)
+        }
+    }
+
+    public func flush(now: Date = Date()) {
+        guard !pendingChannels.isEmpty else { return }
+        lastFlushAt = now
+        // A failed batch rolls back and is dropped rather than retried.
+        let channels = pendingChannels
+        pendingChannels.removeAll(keepingCapacity: true)
         guard ensureDatabaseReady() else { return }
         guard let currentDB = db else { return }
 
@@ -72,9 +91,15 @@ public actor TemperatureHistoryStore {
         }
     }
 
-    public func flush(now: Date = Date()) {}
-
-    public func close() {}
+    /// Flushes and closes the database, which also removes its WAL files.
+    public func close() {
+        flush()
+        if let db {
+            HistoryStoreSQLite.close(db: db)
+        }
+        db = nil
+        isClosed = true
+    }
 
     private func append(channels: [SensorReading], to db: OpaquePointer) throws {
         let insertSQL = """
@@ -113,6 +138,7 @@ public actor TemperatureHistoryStore {
         now: Date = Date(),
         maxPoints: Int = 900
     ) -> [TemperatureHistoryPoint] {
+        flush(now: now)
         if lastFailureWasRead {
             startupErrorMessage = nil
             lastFailureWasRead = false

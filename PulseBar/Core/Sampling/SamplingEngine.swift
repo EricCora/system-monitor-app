@@ -6,16 +6,31 @@ public actor SamplingEngine {
     private var intervalSeconds: Double
     private var loopTask: Task<Void, Never>?
     private var onBatch: (@Sendable (SamplingBatch) async -> Void)?
+    private let tickPublishDeadlineSeconds: Double
+    private var inFlightProviderIDs = Set<String>()
+    private var openTick: OpenTick?
+    private var nextTickID: UInt64 = 0
+
+    private struct OpenTick {
+        let id: UInt64
+        let date: Date
+        var samples: [MetricSample] = []
+        var failures: [ProviderFailure] = []
+        var remainingProviders: Int
+        var waiter: CheckedContinuation<SamplingBatch, Never>?
+    }
 
     public init(
         providers: [any MetricProvider],
         store: TimeSeriesStore,
         intervalSeconds: Double = 2.0,
+        tickPublishDeadlineSeconds: Double = 0.25,
         onBatch: (@Sendable (SamplingBatch) async -> Void)? = nil
     ) {
         self.providers = providers
         self.store = store
         self.intervalSeconds = intervalSeconds
+        self.tickPublishDeadlineSeconds = tickPublishDeadlineSeconds
         self.onBatch = onBatch
     }
 
@@ -38,15 +53,7 @@ public actor SamplingEngine {
     }
 
     public func sampleNow() async {
-        let batch = await collect(at: Date())
-
-        if !batch.samples.isEmpty {
-            await store.append(batch.samples)
-        }
-
-        if !batch.isEmpty, let onBatch {
-            await onBatch(batch)
-        }
+        await publish(await collect(at: Date()))
     }
 
     public func updateInterval(seconds: Double) async {
@@ -59,21 +66,111 @@ public actor SamplingEngine {
     private func runLoop() async {
         while !Task.isCancelled {
             let tickStart = Date()
-            let batch = await collect(at: tickStart)
-
-            if !batch.samples.isEmpty {
-                await store.append(batch.samples)
-            }
-
-            if !batch.isEmpty, let onBatch {
-                await onBatch(batch)
-            }
+            await runTick(at: tickStart)
 
             let elapsed = Date().timeIntervalSince(tickStart)
             let wait = max(0.0, intervalSeconds - elapsed)
             if wait > 0 {
                 try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
             }
+        }
+    }
+
+    /// Publishes what has arrived by the deadline, so a slow provider can't hold
+    /// back everything else. Providers that miss it publish as their own batch,
+    /// and a provider still running is skipped rather than sampled again.
+    private func runTick(at date: Date) async {
+        let readyProviders = providers.filter { !inFlightProviderIDs.contains($0.providerID) }
+        guard !readyProviders.isEmpty else { return }
+
+        nextTickID &+= 1
+        let tickID = nextTickID
+        inFlightProviderIDs.formUnion(readyProviders.map(\.providerID))
+        openTick = OpenTick(id: tickID, date: date, remainingProviders: readyProviders.count)
+
+        for provider in readyProviders {
+            Task { [weak self] in
+                let outcome = await Self.sampleOutcome(of: provider, at: date)
+                await self?.providerFinished(provider.providerID, outcome: outcome, tickID: tickID, date: date)
+            }
+        }
+
+        let deadlineNanoseconds = UInt64(tickPublishDeadlineSeconds * 1_000_000_000)
+        let deadline = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: deadlineNanoseconds)
+            guard !Task.isCancelled else { return }
+            await self?.closeTick(tickID)
+        }
+
+        let batch = await withCheckedContinuation { continuation in
+            openTick?.waiter = continuation
+        }
+        deadline.cancel()
+        await publish(batch)
+    }
+
+    private func providerFinished(
+        _ providerID: String,
+        outcome: Result<[MetricSample], ProviderFailure>,
+        tickID: UInt64,
+        date: Date
+    ) async {
+        inFlightProviderIDs.remove(providerID)
+
+        guard openTick?.id == tickID else {
+            switch outcome {
+            case .success(let samples):
+                await publish(SamplingBatch(timestamp: date, samples: samples, failures: []))
+            case .failure(let failure):
+                await publish(SamplingBatch(timestamp: date, samples: [], failures: [failure]))
+            }
+            return
+        }
+
+        switch outcome {
+        case .success(let samples):
+            openTick?.samples.append(contentsOf: samples)
+        case .failure(let failure):
+            openTick?.failures.append(failure)
+        }
+        openTick?.remainingProviders -= 1
+        if openTick?.remainingProviders == 0 {
+            closeTick(tickID)
+        }
+    }
+
+    private func closeTick(_ tickID: UInt64) {
+        guard let tick = openTick, tick.id == tickID else { return }
+        openTick = nil
+        tick.waiter?.resume(
+            returning: SamplingBatch(timestamp: tick.date, samples: tick.samples, failures: tick.failures)
+        )
+    }
+
+    private func publish(_ batch: SamplingBatch) async {
+        if !batch.samples.isEmpty {
+            await store.append(batch.samples)
+        }
+
+        if !batch.isEmpty, let onBatch {
+            await onBatch(batch)
+        }
+    }
+
+    private static func sampleOutcome(
+        of provider: any MetricProvider,
+        at date: Date
+    ) async -> Result<[MetricSample], ProviderFailure> {
+        do {
+            return .success(try await provider.sample(at: date))
+        } catch {
+            return .failure(
+                ProviderFailure(
+                    providerID: provider.providerID,
+                    timestamp: date,
+                    message: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                )
+            )
         }
     }
 
@@ -84,17 +181,7 @@ public actor SamplingEngine {
         ) { group in
             for provider in providers {
                 group.addTask {
-                    do {
-                        return .success(try await provider.sample(at: date))
-                    } catch {
-                        return .failure(
-                            ProviderFailure(
-                                providerID: provider.providerID,
-                                timestamp: date,
-                                message: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-                            )
-                        )
-                    }
+                    await Self.sampleOutcome(of: provider, at: date)
                 }
             }
 

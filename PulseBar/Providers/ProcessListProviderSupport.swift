@@ -28,6 +28,16 @@ public enum ProcessListProviderSupport {
         try runPSOutput(arguments: ["-axo", "pid=,rss=,comm="])
     }
 
+    /// Runs blocking work on a dispatch queue so it can't occupy one of the few
+    /// threads in the Swift cooperative pool.
+    public static func runBlocking<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                continuation.resume(with: Result(catching: work))
+            }
+        }
+    }
+
     public static func runPSOutput(arguments: [String], timeout: TimeInterval = 5) throws -> String {
         try runProcessOutput(
             executableURL: URL(fileURLWithPath: "/bin/ps"),

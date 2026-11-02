@@ -122,6 +122,7 @@ final class AppCoordinator: ObservableObject {
     let networkFeatureStore: NetworkFeatureStore
     let diskFeatureStore: DiskFeatureStore
     let temperatureFeatureStore: TemperatureFeatureStore
+    let menuBarSummaryStore: MenuBarSummaryStore
 
     private var cancellables = Set<AnyCancellable>()
     private var dashboardVisible = false
@@ -131,6 +132,7 @@ final class AppCoordinator: ObservableObject {
     private var privilegedTemperatureRefreshTask: Task<Void, Never>?
     private var startupTask: Task<Void, Never>?
     private var settingsWindowController: NSWindowController?
+    private var settingsWindowCloseObserver: NSObjectProtocol?
     private var privilegedTemperaturePausedUntilRetry = false
     private var directTemperatureRuntimeState: DirectTemperatureRuntimeState?
     @Published private var appLifecycleTransitionInProgress = false
@@ -171,11 +173,25 @@ final class AppCoordinator: ObservableObject {
         networkFeatureStore = NetworkFeatureStore()
         diskFeatureStore = DiskFeatureStore()
         temperatureFeatureStore = TemperatureFeatureStore()
+        menuBarSummaryStore = MenuBarSummaryStore()
+        cpuUsageSurfaceStore.setRenderingActive(false)
+        cpuLoadSurfaceStore.setRenderingActive(false)
 
         store = TimeSeriesStore(defaultCapacity: 7200)
-        temperatureHistoryStore = TemperatureHistoryStore(databaseURL: temperatureHistoryDatabaseURL)
-        memoryHistoryStore = MemoryHistoryStore(databaseURL: memoryHistoryDatabaseURL)
-        let metricHistoryStore = MetricHistoryStore(databaseURL: metricHistoryDatabaseURL)
+        // Tests read the databases right after appending, so they write through.
+        let historyFlushInterval: TimeInterval = isRunningTests ? 0 : 60
+        temperatureHistoryStore = TemperatureHistoryStore(
+            databaseURL: temperatureHistoryDatabaseURL,
+            writeFlushInterval: historyFlushInterval
+        )
+        memoryHistoryStore = MemoryHistoryStore(
+            databaseURL: memoryHistoryDatabaseURL,
+            writeFlushInterval: historyFlushInterval
+        )
+        let metricHistoryStore = MetricHistoryStore(
+            databaseURL: metricHistoryDatabaseURL,
+            writeFlushInterval: historyFlushInterval
+        )
         self.metricHistoryStore = metricHistoryStore
         self.metricPersistence = metricPersistence ?? { samples, now in
             await metricHistoryStore.append(samples: samples, now: now)
@@ -236,6 +252,7 @@ final class AppCoordinator: ObservableObject {
 
         bindServiceChanges()
         installSettingCallbacks()
+        refreshMenuBarSummary()
         privilegedTemperaturePausedUntilRetry = settingsController.privilegedTemperatureEnabled
 
         startupTask = Task {
@@ -273,6 +290,7 @@ final class AppCoordinator: ObservableObject {
             await updateLaunchAtLogin(enabled: settingsController.launchAtLoginEnabled)
             telemetryStore.latestGPUSummary = await gpuStatsProvider.latestSnapshot()
             syncFeatureStoresFromLatestSamples()
+            refreshMenuBarSummary()
             await refreshNetworkContext(forceReload: true)
             guard !isRunningTests else { return }
             await powerSourceMonitor.start { [weak self] source in
@@ -917,6 +935,8 @@ final class AppCoordinator: ObservableObject {
 
     func setDashboardVisible(_ visible: Bool) {
         dashboardVisible = visible
+        cpuUsageSurfaceStore.setRenderingActive(visible)
+        cpuLoadSurfaceStore.setRenderingActive(visible)
         reevaluatePresentationSchedulers()
     }
 
@@ -966,10 +986,7 @@ final class AppCoordinator: ObservableObject {
     func menuBarSparklineValues(for metric: MenuBarMetricID) -> [Double] {
         switch metric {
         case .cpu:
-            return cpuUsageSurfaceStore.snapshot.renderModel.segments
-                .flatMap(\.points)
-                .suffix(24)
-                .map(\.totalValue)
+            return cpuUsageSurfaceStore.recentTotalValues(limit: 24)
         case .memory:
             return Array(memoryFeatureStore.usedSamples.suffix(24)).map(\.value)
         case .battery:
@@ -991,6 +1008,56 @@ final class AppCoordinator: ObservableObject {
         }
     }
 
+    func menuBarSummarySnapshot() -> MenuBarSummarySnapshot {
+        let thermalState = latestThermalState()
+        let chips = MenuBarMetricID.allCases
+            .filter(isMenuBarMetricEnabled)
+            .map { metric -> MenuBarChipModel in
+                let style = menuBarMetricStyle(for: metric)
+                return MenuBarChipModel(
+                    metric: metric,
+                    style: style,
+                    color: menuBarMetricColor(for: metric),
+                    valueText: MenuBarMetricSummaryFormatter.valueText(
+                        for: metric,
+                        latestSamples: latestSamples,
+                        thermalState: thermalState,
+                        throughputUnit: throughputUnit
+                    ),
+                    fullText: MenuBarMetricSummaryFormatter.text(
+                        for: metric,
+                        latestSamples: latestSamples,
+                        thermalState: thermalState,
+                        throughputUnit: throughputUnit
+                    ),
+                    batteryTimeText: MenuBarMetricSummaryFormatter.batteryTimeText(latestSamples: latestSamples),
+                    sparklineValues: style.usesSparkline ? menuBarSparklineValues(for: metric) : []
+                )
+            }
+        return MenuBarSummarySnapshot(chips: chips, displayMode: menuBarDisplayMode)
+    }
+
+    private func isMenuBarMetricEnabled(_ metric: MenuBarMetricID) -> Bool {
+        switch metric {
+        case .cpu:
+            return showCPUInMenu
+        case .memory:
+            return showMemoryInMenu
+        case .battery:
+            return showBatteryInMenu
+        case .network:
+            return showNetworkInMenu
+        case .disk:
+            return showDiskInMenu
+        case .temperature:
+            return showTemperatureInMenu
+        }
+    }
+
+    private func refreshMenuBarSummary() {
+        menuBarSummaryStore.update(menuBarSummarySnapshot())
+    }
+
     func retryPrivilegedTemperatureNow() {
         Task {
             directTemperatureRuntimeState = nil
@@ -1001,6 +1068,15 @@ final class AppCoordinator: ObservableObject {
             await applyImmediatePrivilegedSamples(samples)
             await refreshPrivilegedTemperatureStatus()
         }
+    }
+
+    /// Saves buffered state on quit. Callers should bound the wait.
+    func prepareForTermination() async {
+        settingsController.flushLatestTemperatureSnapshot()
+        await shutdown()
+        await metricHistoryStore.close()
+        await memoryHistoryStore.close()
+        await temperatureHistoryStore.close()
     }
 
     func shutdown() async {
@@ -1035,6 +1111,17 @@ final class AppCoordinator: ObservableObject {
             window.isReleasedWhenClosed = false
             window.center()
             settingsWindowController = NSWindowController(window: window)
+            settingsWindowCloseObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.willCloseNotification,
+                object: window,
+                queue: .main
+            ) { [weak self] _ in
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        self?.releaseSettingsWindow()
+                    }
+                }
+            }
         }
 
         settingsWindowController?.showWindow(nil)
@@ -1042,9 +1129,28 @@ final class AppCoordinator: ObservableObject {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    /// A closed window's hosting view would otherwise keep observing the
+    /// coordinator and re-rendering on every sample.
+    private func releaseSettingsWindow() {
+        if let settingsWindowCloseObserver {
+            NotificationCenter.default.removeObserver(settingsWindowCloseObserver)
+        }
+        settingsWindowCloseObserver = nil
+        settingsWindowController?.window?.contentViewController = nil
+        settingsWindowController = nil
+    }
+
     private func bindServiceChanges() {
         settingsController.objectWillChange
-            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .sink { [weak self] _ in
+                self?.objectWillChange.send()
+                // `objectWillChange` fires before the new value is stored.
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        self?.refreshMenuBarSummary()
+                    }
+                }
+            }
             .store(in: &cancellables)
     }
 
@@ -1101,29 +1207,34 @@ final class AppCoordinator: ObservableObject {
 
     private func handle(batch: SamplingBatch) async {
         let start = ContinuousClock.now
+        if batch.samples.contains(where: isGPUSample) {
+            telemetryStore.latestGPUSummary = await gpuStatsProvider.latestSnapshot()
+        }
+
+        telemetryStore.apply(batch: batch, recentAlerts: alertDeliveryCenter.recentAlerts)
+        syncFeatureStoresFromLatestSamples()
+        applyVisibleSurfaceUpdates(from: batch)
+
+        // Surface stores update their own views. The menu bar has its own store,
+        // and coordinator observers only exist while a surface is on screen.
+        refreshMenuBarSummary()
+        if dashboardVisible || settingsWindowController != nil {
+            objectWillChange.send()
+        }
+
+        // Everything below can be slow, so it must not delay the values above.
         await alertEngine.process(samples: batch.samples)
+        telemetryStore.recentAlerts = alertDeliveryCenter.recentAlerts
 
         if !batch.samples.isEmpty {
             await metricPersistence(batch.samples, batch.timestamp)
         }
 
-        telemetryStore.apply(batch: batch, recentAlerts: alertDeliveryCenter.recentAlerts)
-
         if batch.samples.contains(where: isMemorySample) {
             await appendMemoryHistoryPointIfAvailable(at: batch.timestamp)
         }
         await refreshHistoryStatus()
-        if batch.samples.contains(where: isGPUSample) {
-            telemetryStore.latestGPUSummary = await gpuStatsProvider.latestSnapshot()
-        }
-
-        syncFeatureStoresFromLatestSamples()
         await refreshNetworkContext(forceReload: false)
-        applyVisibleSurfaceUpdates(from: batch)
-
-        // Surface stores update their own views. Notify coordinator-only consumers,
-        // such as the menu-bar summary, once after the complete batch is coherent.
-        objectWillChange.send()
 
         if batch.samples.contains(where: isPrivilegedTemperatureMetric) {
             schedulePrivilegedTemperatureRefresh()

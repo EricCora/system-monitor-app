@@ -120,6 +120,78 @@ final class PerformanceRegressionTests: XCTestCase {
         controller.hideDashboard()
     }
 
+    func testMainMenuKeepsQuitSettingsAndEditingShortcuts() {
+        let delegate = PulseBarApplicationDelegate()
+        let items = PulseBarMainMenu.make(delegate: delegate).items.flatMap { $0.submenu?.items ?? [] }
+        let shortcuts = Set(items.map(\.keyEquivalent))
+
+        XCTAssertTrue(shortcuts.isSuperset(of: ["q", ",", "w", "x", "c", "v", "a", "z"]))
+    }
+
+    func testMenuBarStorePublishesOnlyRealChanges() {
+        let store = MenuBarSummaryStore()
+        var publishes = 0
+        let subscription = store.objectWillChange.sink { publishes += 1 }
+        defer { subscription.cancel() }
+        let chip = MenuBarChipModel(
+            metric: .temperature,
+            style: .value,
+            color: .blue,
+            valueText: "55°C",
+            fullText: "TMP 55°C",
+            batteryTimeText: "--:--",
+            sparklineValues: []
+        )
+
+        store.update(MenuBarSummarySnapshot(chips: [chip], displayMode: .balanced))
+        store.update(MenuBarSummarySnapshot(chips: [chip], displayMode: .balanced))
+
+        XCTAssertEqual(publishes, 1)
+    }
+
+    func testMenuBarSummaryOmitsSparklinesForStylesThatDoNotDrawThem() async {
+        let coordinator = makeCoordinator()
+        coordinator.showTemperatureInMenu = true
+        coordinator.setMenuBarMetricStyle(.value, for: .temperature)
+        await coordinator.applyTemperatureSamples(from: reading(), at: Date())
+
+        let chip = coordinator.menuBarSummarySnapshot().chips.first { $0.metric == .temperature }
+        XCTAssertNotNil(chip)
+        XCTAssertEqual(chip?.sparklineValues, [])
+        XCTAssertEqual(coordinator.menuBarSummaryStore.snapshot.chips.first { $0.metric == .temperature }?.valueText, chip?.valueText)
+    }
+
+    func testMenuBarCPUSparklineWorksWhileRenderModelsAreInactive() {
+        let store = CPUUsageSurfaceStore()
+        store.setRenderingActive(false)
+        for offset in 0..<3 {
+            let date = Date(timeIntervalSince1970: 1_800_000_000 + Double(offset * 60))
+            store.appendSamples([
+                MetricSample(metricID: .cpuUserPercent, timestamp: date, value: 10, unit: .percent),
+                MetricSample(metricID: .cpuSystemPercent, timestamp: date, value: 5, unit: .percent)
+            ], at: date)
+        }
+
+        XCTAssertEqual(store.recentTotalValues(limit: 2), [15, 15])
+    }
+
+    func testQuitFlushesBufferedTemperatureSnapshot() {
+        let suite = "pulsebar.perf.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let controller = SettingsController(defaults: defaults)
+
+        controller.persistLatestTemperatureSnapshot(snapshot(capturedAt: start), now: start)
+        controller.persistLatestTemperatureSnapshot(snapshot(capturedAt: start.addingTimeInterval(10)), now: start.addingTimeInterval(10))
+        controller.flushLatestTemperatureSnapshot()
+
+        XCTAssertEqual(
+            SettingsController(defaults: defaults).loadLatestTemperatureSnapshot()?.capturedAt,
+            start.addingTimeInterval(10)
+        )
+    }
+
     // MARK: Helpers
 
     private func makeCoordinator(

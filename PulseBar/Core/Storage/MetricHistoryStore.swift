@@ -12,6 +12,9 @@ public actor MetricHistoryStore {
     private var lastVacuumAt = Date.distantPast
     private var startupErrorMessage: String?
     private var lastFailureWasRead = false
+    private let writeFlushInterval: TimeInterval
+    private var pendingSamples: [MetricSample] = []
+    private var lastFlushAt: Date
 
     public init(
         databaseURL: URL? = nil,
@@ -20,6 +23,8 @@ public actor MetricHistoryStore {
         writeFlushInterval: TimeInterval = 0
     ) {
         self.retentionPolicy = retentionPolicy
+        self.writeFlushInterval = writeFlushInterval
+        self.lastFlushAt = initialMaintenanceNow
 
         var openedDB: OpaquePointer?
         do {
@@ -57,8 +62,33 @@ public actor MetricHistoryStore {
         startupErrorMessage
     }
 
+    /// Buffers samples and writes them once per `writeFlushInterval`. Reads flush
+    /// first, so callers always see everything appended so far.
     public func append(samples: [MetricSample], now: Date = Date()) {
-        guard let db, !samples.isEmpty else { return }
+        guard db != nil else { return }
+        pendingSamples.append(contentsOf: samples.filter { Self.hasHistoryReader($0.metricID) })
+        if HistoryStoreSQLite.isFlushDue(now: now, lastFlushAt: lastFlushAt, interval: writeFlushInterval) {
+            flush(now: now)
+        }
+    }
+
+    /// Per-core and per-interface values are only shown live, and they would
+    /// otherwise be about half of all rows.
+    private static func hasHistoryReader(_ metricID: MetricID) -> Bool {
+        switch metricID {
+        case .cpuCorePercent, .networkInterfaceInBytesPerSec, .networkInterfaceOutBytesPerSec:
+            return false
+        default:
+            return true
+        }
+    }
+
+    public func flush(now: Date = Date()) {
+        guard let db, !pendingSamples.isEmpty else { return }
+        lastFlushAt = now
+        // A failed batch rolls back and is dropped rather than retried.
+        let samples = pendingSamples
+        pendingSamples.removeAll(keepingCapacity: true)
 
         let insertSQL = """
         INSERT OR REPLACE INTO metric_samples(metric_id, unit, value, ts)
@@ -110,11 +140,17 @@ public actor MetricHistoryStore {
         }
     }
 
-    public func flush(now: Date = Date()) {}
-
-    public func close() {}
+    /// Flushes and closes the database, which also removes its WAL files.
+    public func close() {
+        flush()
+        if let db {
+            HistoryStoreSQLite.close(db: db)
+        }
+        db = nil
+    }
 
     public func latestByMetric() -> [MetricID: MetricSample] {
+        flush()
         guard let db else { return [:] }
 
         let sql = """
@@ -214,6 +250,7 @@ public actor MetricHistoryStore {
         now: Date,
         maxPoints: Int
     ) -> [MetricSample] {
+        flush(now: now)
         guard let db else { return [] }
         if lastFailureWasRead {
             startupErrorMessage = nil

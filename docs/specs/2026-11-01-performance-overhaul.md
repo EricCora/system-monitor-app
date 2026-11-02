@@ -16,7 +16,7 @@ With the dashboard closed and no window open, on the same machine:
 
 ## Constraints
 - Confirmed: existing history databases stay readable, with no data migration beyond the SQLite journal mode.
-- Confirmed: a crash loses at most 60 s of unflushed history; normal quit loses none.
+- Confirmed: a crash or failed flush loses at most 60 s of unflushed history; normal quit loses none.
 - Confirmed: charts and queries still see samples that have not been flushed yet.
 - Confirmed: Quit, Settings and text-editing keyboard shortcuts keep working without a SwiftUI `App`.
 - Assumed: per-core and per-interface values are only needed live, because no chart reads their history.

@@ -5,6 +5,7 @@ enum HistoryStoreSQLite {
     static let rawHistorySeconds: Int64 = 6 * 60 * 60
     static let retentionSeconds: Int64 = 30 * 24 * 60 * 60
     static let bucketSeconds: Int64 = 60
+    static let walSizeLimitBytes: Int64 = 16 * 1024 * 1024
 
     static func configure(db: OpaquePointer, isNewDatabase: Bool) throws {
         guard sqlite3_busy_timeout(db, 2_500) == SQLITE_OK else {
@@ -14,6 +15,23 @@ enum HistoryStoreSQLite {
         if isNewDatabase {
             try execute("PRAGMA auto_vacuum = INCREMENTAL;", db: db, fallback: "Unable to configure SQLite auto-vacuum")
         }
+
+        // Tuning only: a store that can't switch keeps working in its current mode.
+        sqlite3_exec(db, "PRAGMA journal_mode = WAL;", nil, nil, nil)
+        sqlite3_exec(db, "PRAGMA synchronous = NORMAL;", nil, nil, nil)
+        sqlite3_exec(db, "PRAGMA journal_size_limit = \(walSizeLimitBytes);", nil, nil, nil)
+    }
+
+    /// Leaves a plain database behind. A WAL database with no sidecar files can't
+    /// be opened read-only, which `scripts/compact_history.py` relies on.
+    static func close(db: OpaquePointer) {
+        sqlite3_exec(db, "PRAGMA journal_mode = DELETE;", nil, nil, nil)
+        sqlite3_close(db)
+    }
+
+    /// Whether buffered history is due to be written at `now`.
+    static func isFlushDue(now: Date, lastFlushAt: Date, interval: TimeInterval) -> Bool {
+        now < lastFlushAt || now.timeIntervalSince(lastFlushAt) >= interval
     }
 
     static func transaction(db: OpaquePointer, _ body: () throws -> Void) throws {

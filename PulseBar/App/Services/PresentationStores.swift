@@ -310,8 +310,30 @@ final class CPUUsageSurfaceStore: ObservableObject {
 
     private var userSamples: [MetricSample] = []
     private var systemSamples: [MetricSample] = []
+    private var isRenderingActive = true
 
-    func setRenderingActive(_ active: Bool) {}
+    /// Render models only matter on screen. While inactive, samples still
+    /// accumulate and the model is rebuilt on reactivation.
+    func setRenderingActive(_ active: Bool) {
+        guard active != isRenderingActive else { return }
+        isRenderingActive = active
+        guard active else { return }
+        var next = snapshot
+        next.renderModel = makeCPUUsageRenderModel(userSamples: userSamples, systemSamples: systemSamples)
+        publishIfChanged(next)
+    }
+
+    /// Newest user + system totals, for the menu bar graph.
+    func recentTotalValues(limit: Int) -> [Double] {
+        let systemByTimestamp = Dictionary(
+            systemSamples.suffix(limit * 2).map { ($0.timestamp, $0.value) },
+            uniquingKeysWith: { _, latest in latest }
+        )
+        let totals = userSamples.suffix(limit * 2).compactMap { user in
+            systemByTimestamp[user.timestamp].map { user.value + $0 }
+        }
+        return Array(totals.suffix(limit))
+    }
 
     func updateSummary(
         summary: CPUSummarySnapshot,
@@ -350,6 +372,7 @@ final class CPUUsageSurfaceStore: ObservableObject {
     func appendSamples(_ samples: [MetricSample], at date: Date) {
         appendLatest(metricID: .cpuUserPercent, from: samples, to: &userSamples, window: snapshot.chartWindow, now: date)
         appendLatest(metricID: .cpuSystemPercent, from: samples, to: &systemSamples, window: snapshot.chartWindow, now: date)
+        guard isRenderingActive else { return }
 
         var next = snapshot
         next.renderModel = makeCPUUsageRenderModel(userSamples: userSamples, systemSamples: systemSamples)
@@ -369,8 +392,21 @@ final class CPULoadSurfaceStore: ObservableObject {
     private var load1Samples: [MetricSample] = []
     private var load5Samples: [MetricSample] = []
     private var load15Samples: [MetricSample] = []
+    private var isRenderingActive = true
 
-    func setRenderingActive(_ active: Bool) {}
+    /// See `CPUUsageSurfaceStore.setRenderingActive(_:)`.
+    func setRenderingActive(_ active: Bool) {
+        guard active != isRenderingActive else { return }
+        isRenderingActive = active
+        guard active else { return }
+        var next = snapshot
+        next.renderModel = makeCPULoadRenderModel(
+            oneMinuteSamples: load1Samples,
+            fiveMinuteSamples: load5Samples,
+            fifteenMinuteSamples: load15Samples
+        )
+        publishIfChanged(next)
+    }
 
     func updateSummary(_ summary: CPUSummarySnapshot.LoadAverageSnapshot) {
         var next = snapshot
@@ -406,6 +442,7 @@ final class CPULoadSurfaceStore: ObservableObject {
         appendLatest(metricID: .cpuLoadAverage1, from: samples, to: &load1Samples, window: snapshot.chartWindow, now: date)
         appendLatest(metricID: .cpuLoadAverage5, from: samples, to: &load5Samples, window: snapshot.chartWindow, now: date)
         appendLatest(metricID: .cpuLoadAverage15, from: samples, to: &load15Samples, window: snapshot.chartWindow, now: date)
+        guard isRenderingActive else { return }
 
         var next = snapshot
         next.renderModel = makeCPULoadRenderModel(

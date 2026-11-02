@@ -28,6 +28,8 @@ public actor DiskProvider: MetricProvider {
     private var onFallbackInvocation: (@Sendable () -> Void)?
 
     private let freeSpaceReader: @Sendable () -> Double
+    private let freeSpaceCacheTTL: TimeInterval = 60
+    private var cachedFreeSpace: (timestamp: Date, bytes: Double)?
 
     public init() {
         freeSpaceReader = { DiskProvider.readFreeSpaceBytes() }
@@ -42,8 +44,8 @@ public actor DiskProvider: MetricProvider {
     }
 
     public func sample(at date: Date) async throws -> [MetricSample] {
-        let freeBytes = freeSpaceReader()
-        let smartStatusCode = readSMARTStatusCode(now: date)
+        let freeBytes = await readCachedFreeSpaceBytes(now: date)
+        let smartStatusCode = await readSMARTStatusCode(now: date)
 
         var samples: [MetricSample] = [
             MetricSample(metricID: .diskFreeBytes, timestamp: date, value: freeBytes, unit: .bytes),
@@ -78,7 +80,7 @@ public actor DiskProvider: MetricProvider {
             return samples
         }
 
-        let combinedThroughputBytesPerSec = readDeferredCombinedThroughputBytesPerSecond(now: date)
+        let combinedThroughputBytesPerSec = await readDeferredCombinedThroughputBytesPerSecond(now: date)
         samples.append(
             MetricSample(
                 metricID: .diskThroughputBytesPerSec,
@@ -90,7 +92,7 @@ public actor DiskProvider: MetricProvider {
         return samples
     }
 
-    private func readDeferredCombinedThroughputBytesPerSecond(now: Date) -> Double {
+    private func readDeferredCombinedThroughputBytesPerSecond(now: Date) async -> Double {
         if let cachedFallbackThroughput,
            now.timeIntervalSince(cachedFallbackThroughput.timestamp) < fallbackThrottleInterval {
             return cachedFallbackThroughput.bytesPerSecond
@@ -103,9 +105,26 @@ public actor DiskProvider: MetricProvider {
 
         lastFallbackAttemptAt = now
         onFallbackInvocation?()
-        let throughput = (try? readCombinedThroughputBytesPerSecond()) ?? (cachedFallbackThroughput?.bytesPerSecond ?? 0)
+        let measured = try? await ProcessListProviderSupport.runBlocking {
+            try DiskProvider.readCombinedThroughputBytesPerSecond()
+        }
+        let throughput = measured ?? (cachedFallbackThroughput?.bytesPerSecond ?? 0)
         cachedFallbackThroughput = (now, throughput)
         return throughput
+    }
+
+    /// Volume capacity queries are comparatively slow and free space changes
+    /// slowly, so one read per minute is enough.
+    private func readCachedFreeSpaceBytes(now: Date) async -> Double {
+        if let cachedFreeSpace,
+           now >= cachedFreeSpace.timestamp,
+           now.timeIntervalSince(cachedFreeSpace.timestamp) < freeSpaceCacheTTL {
+            return cachedFreeSpace.bytes
+        }
+
+        let bytes = (try? await ProcessListProviderSupport.runBlocking(freeSpaceReader)) ?? cachedFreeSpace?.bytes ?? 0
+        cachedFreeSpace = (now, bytes)
+        return bytes
     }
 
     private static func readFreeSpaceBytes() -> Double {
@@ -238,23 +257,26 @@ public actor DiskProvider: MetricProvider {
         }
     }
 
-    private func readSMARTStatusCode(now: Date) -> Double {
+    private func readSMARTStatusCode(now: Date) async -> Double {
         if let cachedSMARTStatus, now.timeIntervalSince(cachedSMARTStatus.timestamp) < smartStatusCacheTTL {
             return cachedSMARTStatus.statusCode
         }
 
-        let statusCode = (try? fetchSMARTStatusCode()) ?? -2
+        let measured = try? await ProcessListProviderSupport.runBlocking {
+            try DiskProvider.fetchSMARTStatusCode()
+        }
+        let statusCode = measured ?? -2
         cachedSMARTStatus = (now, statusCode)
         return statusCode
     }
 
-    private func fetchSMARTStatusCode() throws -> Double {
+    private static func fetchSMARTStatusCode() throws -> Double {
         let output = try ProcessListProviderSupport.runProcessOutput(
             executableURL: URL(fileURLWithPath: "/usr/sbin/diskutil"),
             arguments: ["info", "/"],
             timeout: 5
         )
-        return Self.parseSMARTStatusCode(from: output)
+        return parseSMARTStatusCode(from: output)
     }
 
     static func parseSMARTStatusCode(from diskutilOutput: String) -> Double {
@@ -279,7 +301,7 @@ public actor DiskProvider: MetricProvider {
         return -2
     }
 
-    private func readCombinedThroughputBytesPerSecond() throws -> Double {
+    private static func readCombinedThroughputBytesPerSecond() throws -> Double {
         let output = try ProcessListProviderSupport.runProcessOutput(
             executableURL: URL(fileURLWithPath: "/usr/sbin/iostat"),
             arguments: ["-d", "-K", "-c", "2"],

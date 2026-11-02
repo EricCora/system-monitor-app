@@ -31,6 +31,16 @@
 ## Performance Guardrails
 
 - Sampling runs on async tasks, not the UI thread.
+- Idle budget, checked by `scripts/perf_budget.py`: at most 5% of a core, 150 KB/s of disk writes and 70 MB of memory, with the dashboard and Settings closed.
+- The app starts from AppKit, because a SwiftUI `App` whose only scene is `Settings` creates that window at launch. Do not reintroduce a SwiftUI scene.
+- Hidden surfaces do no SwiftUI work: closing Settings releases its window, and hiding the dashboard keeps the panel but removes its content.
+- The menu bar item draws from `MenuBarSummaryStore`, which publishes only real changes. `AppCoordinator.objectWillChange` is sent per batch only while the dashboard or Settings is visible.
+- A sampling tick publishes what has arrived within 250 ms. Later providers publish as their own batch, and a provider still running is skipped on the next tick.
+- `AppCoordinator.handle(batch:)` updates the UI before alerts and persistence. Blocking subprocess calls go through `ProcessListProviderSupport.runBlocking` to stay off the Swift cooperative pool.
+- History stores buffer for 60 s, flush before any read and on quit, and drop a failed batch. They use WAL with `synchronous=NORMAL` while running, and `close()` returns the file to rollback mode so read-only tools can open it.
+- Per-core and per-interface samples are live only and are not written to history.
+- The temperature snapshot reaches UserDefaults at most once a minute, plus on quit.
+- Free-space reads are cached for 60 s. `IOHIDTemperatureDataSource` keeps its client and sensor names, and refreshes the sensor list every 60 s.
 - Chart input is downsampled to avoid heavy redraws.
 - Windowed retrieval is bounded by ring-buffer capacity.
 - Dashboard navigation uses a segmented control instead of `TabView` to avoid popover tab focus/interaction glitches on some macOS menu-bar runtimes.
@@ -48,8 +58,7 @@
 - Profiles: Quiet / Balanced / Performance / Custom
 - Auto-switch rules default: disabled; AC -> Balanced, Battery -> Quiet
 - Privileged temperature mode default: enabled
-- CPU/memory/network/disk history: in-memory
-- Temperature channel history: persistent SQLite + bounded retention
+- Metric, memory and temperature channel history: persistent SQLite + bounded retention
 - Throughput display default: `Bytes/s`
 - Temperature alert default: disabled, threshold `92 C`, duration `20s`
 

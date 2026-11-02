@@ -119,7 +119,7 @@ If split counters are unavailable, PulseBar falls back to combined throughput vi
 
 History lives in `~/Library/Application Support/PulseBar`. All three stores retain at most 30 days. The latest six hours use individual samples; older complete minutes retain weighted averages. Scalar summaries also retain minima, maxima, and their observation timestamps. Memory summaries average the complete component vector so stacked totals remain coherent. Charts continue to show averages and do not fill missing minutes.
 
-Writes commit as checked batches. Indexed maintenance rolls up at most one hour per pass and removes all expired rows, including after a long shutdown. New databases use incremental vacuum to return freed pages to macOS. Runtime storage failures appear in the existing Settings diagnostics.
+Samples are buffered and commit as checked batches once a minute, on any read, and on quit, so a crash or failed write can lose up to 60 seconds. The databases use WAL while PulseBar runs and return to rollback mode on a normal quit. Per-core and per-interface values are shown live and are not stored. Indexed maintenance rolls up at most one hour per pass and removes all expired rows, including after a long shutdown. New databases use incremental vacuum to return freed pages to macOS. Runtime storage failures appear in the existing Settings diagnostics.
 
 Legacy databases can be rebuilt compactly while PulseBar is stopped using `python3 scripts/compact_history.py --help`. The migration builds and verifies new databases before installation and retains the originals until the replacement has been verified. Removing rows alone does not shrink legacy SQLite files.
 
@@ -158,6 +158,8 @@ If needed for personal usage:
 ```bash
 swift test
 ```
+
+`python3 scripts/perf_budget.py` checks the running app against its idle budget (5% CPU, 150 KB/s of disk writes, 70 MB of memory).
 
 Covers ring buffer behavior, downsampling logic, units formatting, and alert-rule evaluation.
 Additional tests cover detached-pane placement and hover-delay behavior, per-surface chart-window persistence, chart-window migration/bucketing rules, thermal-state mapping, temperature-history storage/rollups, memory-history storage/rollups/pruning, generic metric-history persistence, memory provider paging, native-pressure fallback behavior, metric-history migration cleanup for legacy pressure samples, process-memory parsing/cache fallback behavior, process-CPU parsing, composite privileged source fallback behavior, powermetrics parsing, profile-settings migration/backfill compatibility, metric codable/storage-key coverage (including associated interface metrics), battery/disk parser behavior, CPU user/system/idle samples, privileged IPC payloads (including legacy payload compatibility), and privileged provider channel/status metadata behavior.

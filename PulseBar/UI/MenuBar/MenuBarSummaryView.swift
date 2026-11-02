@@ -2,39 +2,27 @@ import SwiftUI
 import PulseBarCore
 
 struct MenuBarSummaryView: View {
-    @ObservedObject var coordinator: AppCoordinator
+    @ObservedObject var store: MenuBarSummaryStore
 
     var body: some View {
         HStack(spacing: itemSpacing) {
-            if enabledMetrics.isEmpty {
+            if store.snapshot.chips.isEmpty {
                 Image(systemName: "waveform.path.ecg")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .accessibilityLabel("PulseBar; no menu bar metrics selected")
                     .help("PulseBar — no menu bar metrics selected")
             } else {
-                ForEach(enabledMetrics, id: \.self) { metric in
+                ForEach(store.snapshot.chips, id: \.metric) { chip in
                     MenuBarMetricChip(
-                        metric: metric,
-                        style: coordinator.menuBarMetricStyle(for: metric),
-                        color: coordinator.menuBarMetricColor(for: metric),
-                        displayMode: coordinator.menuBarDisplayMode,
-                        valueText: MenuBarMetricSummaryFormatter.valueText(
-                            for: metric,
-                            latestSamples: coordinator.latestSamples,
-                            thermalState: coordinator.latestThermalState(),
-                            throughputUnit: coordinator.throughputUnit
-                        ),
-                        fullText: MenuBarMetricSummaryFormatter.text(
-                            for: metric,
-                            latestSamples: coordinator.latestSamples,
-                            thermalState: coordinator.latestThermalState(),
-                            throughputUnit: coordinator.throughputUnit
-                        ),
-                        batteryTimeText: MenuBarMetricSummaryFormatter.batteryTimeText(
-                            latestSamples: coordinator.latestSamples
-                        ),
-                        sparklineValues: coordinator.menuBarSparklineValues(for: metric)
+                        metric: chip.metric,
+                        style: chip.style,
+                        color: chip.color,
+                        displayMode: store.snapshot.displayMode,
+                        valueText: chip.valueText,
+                        fullText: chip.fullText,
+                        batteryTimeText: chip.batteryTimeText,
+                        sparklineValues: chip.sparklineValues
                     )
                 }
             }
@@ -42,27 +30,8 @@ struct MenuBarSummaryView: View {
         .font(font)
     }
 
-    private var enabledMetrics: [MenuBarMetricID] {
-        MenuBarMetricID.allCases.filter { metric in
-            switch metric {
-            case .cpu:
-                return coordinator.showCPUInMenu
-            case .memory:
-                return coordinator.showMemoryInMenu
-            case .battery:
-                return coordinator.showBatteryInMenu
-            case .network:
-                return coordinator.showNetworkInMenu
-            case .disk:
-                return coordinator.showDiskInMenu
-            case .temperature:
-                return coordinator.showTemperatureInMenu
-            }
-        }
-    }
-
     private var itemSpacing: CGFloat {
-        switch coordinator.menuBarDisplayMode {
+        switch store.snapshot.displayMode {
         case .compact:
             return 6
         case .balanced:
@@ -73,7 +42,7 @@ struct MenuBarSummaryView: View {
     }
 
     private var font: Font {
-        switch coordinator.menuBarDisplayMode {
+        switch store.snapshot.displayMode {
         case .compact:
             return .system(size: 11, weight: .medium, design: .rounded)
         case .balanced:

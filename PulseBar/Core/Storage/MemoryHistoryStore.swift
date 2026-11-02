@@ -10,8 +10,13 @@ public actor MemoryHistoryStore {
     private var lastVacuumAt = Date.distantPast
     private var startupErrorMessage: String?
     private var lastFailureWasRead = false
+    private let writeFlushInterval: TimeInterval
+    private var pendingPoints: [MemoryHistoryPoint] = []
+    private var lastFlushAt: Date
 
     public init(databaseURL: URL? = nil, initialMaintenanceNow: Date = Date(), writeFlushInterval: TimeInterval = 0) {
+        self.writeFlushInterval = writeFlushInterval
+        self.lastFlushAt = initialMaintenanceNow
         var openedDB: OpaquePointer?
         do {
             let resolvedURL = try Self.resolveDatabaseURL(explicit: databaseURL)
@@ -47,8 +52,21 @@ public actor MemoryHistoryStore {
         startupErrorMessage
     }
 
+    /// Buffers points and writes them once per `writeFlushInterval`. Reads flush first.
     public func append(point: MemoryHistoryPoint, now: Date = Date()) {
-        guard let db else { return }
+        guard db != nil else { return }
+        pendingPoints.append(point)
+        if HistoryStoreSQLite.isFlushDue(now: now, lastFlushAt: lastFlushAt, interval: writeFlushInterval) {
+            flush(now: now)
+        }
+    }
+
+    public func flush(now: Date = Date()) {
+        guard let db, !pendingPoints.isEmpty else { return }
+        lastFlushAt = now
+        // A failed batch rolls back and is dropped rather than retried.
+        let points = pendingPoints
+        pendingPoints.removeAll(keepingCapacity: true)
 
         let insertSQL = """
         INSERT OR REPLACE INTO memory_samples(
@@ -62,16 +80,20 @@ public actor MemoryHistoryStore {
             defer { sqlite3_finalize(statement) }
 
             try HistoryStoreSQLite.transaction(db: db) {
-                sqlite3_bind_int64(statement, 1, Int64(point.timestamp.timeIntervalSince1970))
-                sqlite3_bind_double(statement, 2, point.appBytes)
-                sqlite3_bind_double(statement, 3, point.wiredBytes)
-                sqlite3_bind_double(statement, 4, point.activeBytes)
-                sqlite3_bind_double(statement, 5, point.compressedBytes)
-                sqlite3_bind_double(statement, 6, point.cacheBytes)
-                sqlite3_bind_double(statement, 7, point.freeBytes)
-                sqlite3_bind_double(statement, 8, point.totalBytes)
-                sqlite3_bind_double(statement, 9, point.pressurePercent)
-                try HistoryStoreSQLite.checkedStep(statement, db: db, fallback: "Unable to write memory history")
+                for point in points {
+                    sqlite3_reset(statement)
+                    sqlite3_clear_bindings(statement)
+                    sqlite3_bind_int64(statement, 1, Int64(point.timestamp.timeIntervalSince1970))
+                    sqlite3_bind_double(statement, 2, point.appBytes)
+                    sqlite3_bind_double(statement, 3, point.wiredBytes)
+                    sqlite3_bind_double(statement, 4, point.activeBytes)
+                    sqlite3_bind_double(statement, 5, point.compressedBytes)
+                    sqlite3_bind_double(statement, 6, point.cacheBytes)
+                    sqlite3_bind_double(statement, 7, point.freeBytes)
+                    sqlite3_bind_double(statement, 8, point.totalBytes)
+                    sqlite3_bind_double(statement, 9, point.pressurePercent)
+                    try HistoryStoreSQLite.checkedStep(statement, db: db, fallback: "Unable to write memory history")
+                }
             }
             try runMaintenanceIfDue(db: db, now: now)
             if !lastFailureWasRead {
@@ -83,15 +105,21 @@ public actor MemoryHistoryStore {
         }
     }
 
-    public func flush(now: Date = Date()) {}
-
-    public func close() {}
+    /// Flushes and closes the database, which also removes its WAL files.
+    public func close() {
+        flush()
+        if let db {
+            HistoryStoreSQLite.close(db: db)
+        }
+        db = nil
+    }
 
     public func series(
         window: ChartWindow,
         now: Date = Date(),
         maxPoints: Int = 900
     ) -> [MemoryHistoryPoint] {
+        flush(now: now)
         guard let db else { return [] }
         if lastFailureWasRead {
             startupErrorMessage = nil

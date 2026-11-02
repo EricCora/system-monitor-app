@@ -45,12 +45,41 @@ enum MenuBarWindowPlacement {
 
 @MainActor
 final class PulseBarApplicationDelegate: NSObject, NSApplicationDelegate {
+    private static let terminationTimeoutSeconds = 3.0
+
     let coordinator: AppCoordinator
     private var menuBarController: MenuBarPanelController?
 
     override init() {
         coordinator = AppCoordinator()
         super.init()
+    }
+
+    /// Delays quit until buffered history is saved, but never by more than a moment.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        var hasReplied = false
+        let reply = {
+            guard !hasReplied else { return }
+            hasReplied = true
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        Task { @MainActor in
+            await coordinator.prepareForTermination()
+            reply()
+        }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(Self.terminationTimeoutSeconds))
+            reply()
+        }
+        return .terminateLater
+    }
+
+    @objc func showSettingsFromMenu(_ sender: Any?) {
+        coordinator.showFullSettingsWindow()
+    }
+
+    @objc func quitFromMenu(_ sender: Any?) {
+        coordinator.quitApplication()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -68,6 +97,7 @@ final class MenuBarPanelController: NSObject {
     private let coordinator: AppCoordinator
     private let statusItem: NSStatusItem
     private let statusView: StatusItemHostingView
+    private let dashboardPresentation = DashboardPresentation()
     private(set) var panel: NSPanel?
     private var cancellables = Set<AnyCancellable>()
     private var localEventMonitor: Any?
@@ -78,7 +108,7 @@ final class MenuBarPanelController: NSObject {
         self.coordinator = coordinator
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusView = StatusItemHostingView(
-            rootView: MenuBarSummaryView(coordinator: coordinator)
+            rootView: MenuBarSummaryView(store: coordinator.menuBarSummaryStore)
         )
         super.init()
 
@@ -176,8 +206,9 @@ final class MenuBarPanelController: NSObject {
     }
 
     private func observeCoordinatorChanges() {
-        coordinator.objectWillChange
+        coordinator.menuBarSummaryStore.$snapshot
             .sink { [weak self] _ in
+                // `@Published` fires before the new value is stored.
                 DispatchQueue.main.async {
                     self?.updateStatusItemLayout()
                 }
@@ -190,7 +221,10 @@ final class MenuBarPanelController: NSObject {
 
         statusView.layoutSubtreeIfNeeded()
         let fittingWidth = max(statusView.fittingSize.width, 18)
-        statusItem.length = ceil(fittingWidth + 8)
+        let length = ceil(fittingWidth + 8)
+        if statusItem.length != length {
+            statusItem.length = length
+        }
         statusView.frame = button.bounds.insetBy(dx: 4, dy: 0)
     }
 
@@ -205,6 +239,9 @@ final class MenuBarPanelController: NSObject {
     func showDashboard() {
         ensurePanel()
         guard let panel, let button = statusItem.button else { return }
+
+        coordinator.setDashboardVisible(true)
+        dashboardPresentation.isPresented = true
 
         let panelSize = NSSize(width: 860, height: 720)
         panel.setContentSize(panelSize)
@@ -229,30 +266,31 @@ final class MenuBarPanelController: NSObject {
             ),
             display: false
         )
+        // Lay out before ordering front so the first visible frame is complete.
+        panel.contentView?.layoutSubtreeIfNeeded()
         panel.orderFrontRegardless()
         panel.makeKey()
     }
 
     func hideDashboard() {
-        guard let panel else { return }
+        guard let panel, dashboardPresentation.isPresented else { return }
+        // Dropping the content stops every hidden view from observing telemetry.
+        dashboardPresentation.isPresented = false
+        coordinator.setDashboardVisible(false)
         panel.orderOut(nil)
-        panel.contentViewController = nil
-        self.panel = nil
     }
 
-    var isDashboardContentPresented: Bool { panel != nil }
+    var isDashboardContentPresented: Bool { dashboardPresentation.isPresented }
 
     private func ensurePanel() {
         guard panel == nil else { return }
 
-        let dashboard = DashboardView(
-            coordinator: coordinator,
-            statusStore: coordinator.dashboardStatusStore
+        let hostingController = NSHostingController(
+            rootView: DashboardPanelRoot(
+                presentation: dashboardPresentation,
+                coordinator: coordinator
+            )
         )
-        let hostingController = NSHostingController(rootView: AnyView(
-            dashboard
-                .frame(minWidth: 860, minHeight: 720)
-        ))
         let panel = PulseBarDashboardPanel(
             contentRect: NSRect(x: 0, y: 0, width: 860, height: 720),
             styleMask: [.borderless, .nonactivatingPanel],
@@ -276,6 +314,31 @@ final class MenuBarPanelController: NSObject {
         guard let window = button.window else { return nil }
         let windowFrame = button.convert(button.bounds, to: nil)
         return window.convertToScreen(windowFrame)
+    }
+}
+
+@MainActor
+private final class DashboardPresentation: ObservableObject {
+    @Published var isPresented = false
+}
+
+/// Stays in the panel between opens and builds the dashboard only while shown.
+private struct DashboardPanelRoot: View {
+    @ObservedObject var presentation: DashboardPresentation
+    let coordinator: AppCoordinator
+
+    var body: some View {
+        Group {
+            if presentation.isPresented {
+                DashboardView(
+                    coordinator: coordinator,
+                    statusStore: coordinator.dashboardStatusStore
+                )
+            } else {
+                Color.clear
+            }
+        }
+        .frame(minWidth: 860, minHeight: 720)
     }
 }
 

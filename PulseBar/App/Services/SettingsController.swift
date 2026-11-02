@@ -1040,12 +1040,39 @@ final class SettingsController: ObservableObject {
         sensorPresets.removeAll { $0.id == id }
     }
 
+    private static let temperatureSnapshotWriteInterval: TimeInterval = 60
+    private var lastTemperatureSnapshotWriteAt: Date?
+    private var pendingTemperatureSnapshot: LatestTemperatureSnapshot?
+
+    /// Writes at most once a minute: the snapshot is about 16 KB of JSON and only
+    /// matters across a relaunch. The newest value waits for the next write.
     func persistLatestTemperatureSnapshot(_ snapshot: LatestTemperatureSnapshot, now: Date = Date()) {
+        if let lastTemperatureSnapshotWriteAt,
+           now >= lastTemperatureSnapshotWriteAt,
+           now.timeIntervalSince(lastTemperatureSnapshotWriteAt) < Self.temperatureSnapshotWriteInterval {
+            pendingTemperatureSnapshot = snapshot
+            return
+        }
+        lastTemperatureSnapshotWriteAt = now
+        pendingTemperatureSnapshot = nil
+        writeTemperatureSnapshot(snapshot)
+    }
+
+    func flushLatestTemperatureSnapshot() {
+        guard let pendingTemperatureSnapshot else { return }
+        self.pendingTemperatureSnapshot = nil
+        writeTemperatureSnapshot(pendingTemperatureSnapshot)
+    }
+
+    private func writeTemperatureSnapshot(_ snapshot: LatestTemperatureSnapshot) {
         guard let data = try? JSONEncoder().encode(snapshot) else { return }
         defaults.set(data, forKey: DefaultsKey.latestTemperatureSnapshot)
     }
 
     func loadLatestTemperatureSnapshot() -> LatestTemperatureSnapshot? {
+        if let pendingTemperatureSnapshot {
+            return pendingTemperatureSnapshot
+        }
         guard let data = defaults.data(forKey: DefaultsKey.latestTemperatureSnapshot) else {
             return nil
         }
@@ -1053,6 +1080,8 @@ final class SettingsController: ObservableObject {
     }
 
     func clearLatestTemperatureSnapshot() {
+        pendingTemperatureSnapshot = nil
+        lastTemperatureSnapshotWriteAt = nil
         defaults.removeObject(forKey: DefaultsKey.latestTemperatureSnapshot)
     }
 
