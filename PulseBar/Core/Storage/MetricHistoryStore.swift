@@ -20,7 +20,8 @@ public actor MetricHistoryStore {
         databaseURL: URL? = nil,
         retentionPolicy: ChartHistoryRetentionPolicy = .thirtyDays,
         initialMaintenanceNow: Date = Date(),
-        writeFlushInterval: TimeInterval = 0
+        writeFlushInterval: TimeInterval = 0,
+        maintenanceInterval: TimeInterval = 60
     ) {
         self.retentionPolicy = retentionPolicy
         self.writeFlushInterval = writeFlushInterval

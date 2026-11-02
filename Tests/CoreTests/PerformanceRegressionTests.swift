@@ -106,6 +106,34 @@ final class PerformanceRegressionTests: XCTestCase {
         _ = (metricStore, temperatureStore, memoryStore)
     }
 
+    func testMetricHistoryRunsMaintenanceOnItsConfiguredInterval() async throws {
+        let url = temporaryDatabaseURL()
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let store = MetricHistoryStore(databaseURL: url, initialMaintenanceNow: start, maintenanceInterval: 600)
+        let old = start.addingTimeInterval(-7 * 60 * 60)
+
+        await store.append(samples: [metric(.cpuTotalPercent, at: old, value: 10)], now: start)
+        await store.append(samples: [metric(.cpuTotalPercent, at: start.addingTimeInterval(61), value: 20)], now: start.addingTimeInterval(61))
+        XCTAssertEqual(try rowCount(in: "metric_rollups", at: url), 0, "rollups must wait for the maintenance interval")
+
+        await store.append(samples: [metric(.cpuTotalPercent, at: start.addingTimeInterval(601), value: 30)], now: start.addingTimeInterval(601))
+        XCTAssertEqual(try rowCount(in: "metric_rollups", at: url), 1)
+    }
+
+    func testHistoryConnectionsCheckpointInfrequently() throws {
+        let url = temporaryDatabaseURL()
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(url.path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        try HistoryStoreSQLite.configure(db: try XCTUnwrap(db), isNewDatabase: true)
+
+        var statement: OpaquePointer?
+        XCTAssertEqual(sqlite3_prepare_v2(db, "PRAGMA wal_autocheckpoint;", -1, &statement, nil), SQLITE_OK)
+        defer { sqlite3_finalize(statement) }
+        XCTAssertEqual(sqlite3_step(statement), SQLITE_ROW)
+        XCTAssertGreaterThanOrEqual(sqlite3_column_int(statement, 0), 4000, "checkpoints rewrite the busiest pages, so batch them")
+    }
+
     // MARK: Provider cost
 
     func testDiskFreeSpaceIsReadOnceWithinCacheWindow() async throws {
