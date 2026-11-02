@@ -192,6 +192,52 @@ final class PerformanceRegressionTests: XCTestCase {
         )
     }
 
+    func testHidingDashboardTearsDownItsViewsAndPolling() async throws {
+        _ = NSApplication.shared
+        let coordinator = makeCoordinator()
+        let controller = MenuBarPanelController(coordinator: coordinator)
+        defer { controller.shutdown() }
+
+        controller.showDashboard()
+        let appeared = await condition(within: 2) { self.pollingTask(in: coordinator) != nil }
+        XCTAssertTrue(appeared, "showing the dashboard must start its process polling")
+        coordinator.setDashboardSection(.cpu)
+
+        controller.hideDashboard()
+        XCTAssertNil(pollingTask(in: coordinator))
+        // Only DashboardView.onDisappear resets the section, so this proves the view left.
+        let disappeared = await condition(within: 2) { coordinator.dashboardSection == .overview }
+        XCTAssertTrue(disappeared, "hiding must remove the dashboard's SwiftUI views")
+    }
+
+    func testPreparingForTerminationSavesHistoryAndClosesDatabases() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let metricURL = root.appendingPathComponent("metric-history.sqlite")
+        let suite = "pulsebar.perf.\(UUID().uuidString)"
+        let coordinator = AppCoordinator(
+            defaults: UserDefaults(suiteName: suite)!,
+            helperReachabilityProbe: { false },
+            metricHistoryDatabaseURL: metricURL,
+            memoryHistoryDatabaseURL: root.appendingPathComponent("memory-history.sqlite3"),
+            temperatureHistoryDatabaseURL: root.appendingPathComponent("temperature-history.sqlite3")
+        )
+        await coordinator.applyTemperatureSamples(from: reading(), at: Date())
+
+        await coordinator.prepareForTermination()
+
+        let names = try FileManager.default.contentsOfDirectory(atPath: root.path)
+        XCTAssertFalse(names.contains { $0.hasSuffix("-wal") || $0.hasSuffix("-shm") }, "found sidecars: \(names)")
+    }
+
+    private func pollingTask(in coordinator: AppCoordinator) -> Any? {
+        guard let child = Mirror(reflecting: coordinator).children.first(where: { $0.label == "cpuProcessPollingTask" })?.value else {
+            return nil
+        }
+        return Mirror(reflecting: child).children.first?.value
+    }
+
     // MARK: Helpers
 
     private func makeCoordinator(

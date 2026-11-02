@@ -25,8 +25,14 @@ enum HistoryStoreSQLite {
     /// Leaves a plain database behind. A WAL database with no sidecar files can't
     /// be opened read-only, which `scripts/compact_history.py` relies on.
     static func close(db: OpaquePointer) {
+        let path = sqlite3_db_filename(db, "main").map { String(cString: $0) }
         sqlite3_exec(db, "PRAGMA journal_mode = DELETE;", nil, nil, nil)
         sqlite3_close(db)
+
+        // Apple's SQLite can leave an unused -shm behind after leaving WAL mode.
+        // With no -wal, the database no longer depends on it.
+        guard let path, !FileManager.default.fileExists(atPath: path + "-wal") else { return }
+        try? FileManager.default.removeItem(atPath: path + "-shm")
     }
 
     /// Whether buffered history is due to be written at `now`.
