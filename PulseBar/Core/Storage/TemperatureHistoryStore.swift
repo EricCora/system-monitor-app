@@ -11,7 +11,7 @@ public actor TemperatureHistoryStore {
     private var startupErrorMessage: String?
     private var lastFailureWasRead = false
 
-    public init(databaseURL: URL? = nil, initialMaintenanceNow: Date = Date()) {
+    public init(databaseURL: URL? = nil, initialMaintenanceNow: Date = Date(), writeFlushInterval: TimeInterval = 0) {
         self.databaseURL = databaseURL
         do {
             let resolvedURL = try Self.resolveDatabaseURL(explicit: databaseURL)
@@ -71,6 +71,10 @@ public actor TemperatureHistoryStore {
             }
         }
     }
+
+    public func flush(now: Date = Date()) {}
+
+    public func close() {}
 
     private func append(channels: [SensorReading], to db: OpaquePointer) throws {
         let insertSQL = """

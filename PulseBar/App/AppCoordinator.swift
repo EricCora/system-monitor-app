@@ -95,6 +95,7 @@ final class AppCoordinator: ObservableObject {
     private let temperatureHistoryStore: TemperatureHistoryStore
     private let memoryHistoryStore: MemoryHistoryStore
     private let metricHistoryStore: MetricHistoryStore
+    private let metricPersistence: @Sendable ([MetricSample], Date) async -> Void
     private let processMemoryProvider: ProcessMemoryProvider
     private let processCPUProvider: ProcessCPUProvider
     private let gpuStatsProvider: GPUStatsProvider
@@ -146,7 +147,8 @@ final class AppCoordinator: ObservableObject {
         helperReachabilityProbe: (@Sendable () async -> Bool)? = nil,
         metricHistoryDatabaseURL: URL? = nil,
         memoryHistoryDatabaseURL: URL? = nil,
-        temperatureHistoryDatabaseURL: URL? = nil
+        temperatureHistoryDatabaseURL: URL? = nil,
+        metricPersistence: (@Sendable ([MetricSample], Date) async -> Void)? = nil
     ) {
         isAppBundleRuntime = Bundle.main.bundleURL.pathExtension == "app"
         isRunningTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
@@ -173,7 +175,11 @@ final class AppCoordinator: ObservableObject {
         store = TimeSeriesStore(defaultCapacity: 7200)
         temperatureHistoryStore = TemperatureHistoryStore(databaseURL: temperatureHistoryDatabaseURL)
         memoryHistoryStore = MemoryHistoryStore(databaseURL: memoryHistoryDatabaseURL)
-        metricHistoryStore = MetricHistoryStore(databaseURL: metricHistoryDatabaseURL)
+        let metricHistoryStore = MetricHistoryStore(databaseURL: metricHistoryDatabaseURL)
+        self.metricHistoryStore = metricHistoryStore
+        self.metricPersistence = metricPersistence ?? { samples, now in
+            await metricHistoryStore.append(samples: samples, now: now)
+        }
         processMemoryProvider = ProcessMemoryProvider(
             maxEntries: 12,
             minCollectionInterval: 5
@@ -1012,6 +1018,8 @@ final class AppCoordinator: ObservableObject {
         await powerSourceMonitor.stop()
     }
 
+    var hasLiveSettingsWindow: Bool { settingsWindowController != nil }
+
     func showFullSettingsWindow() {
         if settingsWindowController == nil {
             let content = SettingsView(
@@ -1096,7 +1104,7 @@ final class AppCoordinator: ObservableObject {
         await alertEngine.process(samples: batch.samples)
 
         if !batch.samples.isEmpty {
-            await metricHistoryStore.append(samples: batch.samples, now: batch.timestamp)
+            await metricPersistence(batch.samples, batch.timestamp)
         }
 
         telemetryStore.apply(batch: batch, recentAlerts: alertDeliveryCenter.recentAlerts)

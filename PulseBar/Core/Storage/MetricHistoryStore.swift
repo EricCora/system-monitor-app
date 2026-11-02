@@ -16,7 +16,8 @@ public actor MetricHistoryStore {
     public init(
         databaseURL: URL? = nil,
         retentionPolicy: ChartHistoryRetentionPolicy = .thirtyDays,
-        initialMaintenanceNow: Date = Date()
+        initialMaintenanceNow: Date = Date(),
+        writeFlushInterval: TimeInterval = 0
     ) {
         self.retentionPolicy = retentionPolicy
 
@@ -108,6 +109,10 @@ public actor MetricHistoryStore {
             lastFailureWasRead = false
         }
     }
+
+    public func flush(now: Date = Date()) {}
+
+    public func close() {}
 
     public func latestByMetric() -> [MetricID: MetricSample] {
         guard let db else { return [:] }

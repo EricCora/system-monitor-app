@@ -27,14 +27,22 @@ public actor DiskProvider: MetricProvider {
     private let fallbackThrottleInterval: TimeInterval = 30
     private var onFallbackInvocation: (@Sendable () -> Void)?
 
-    public init() {}
+    private let freeSpaceReader: @Sendable () -> Double
+
+    public init() {
+        freeSpaceReader = { DiskProvider.readFreeSpaceBytes() }
+    }
+
+    init(freeSpaceReader: @escaping @Sendable () -> Double) {
+        self.freeSpaceReader = freeSpaceReader
+    }
 
     public func setOnFallbackInvocation(_ handler: (@Sendable () -> Void)?) {
         onFallbackInvocation = handler
     }
 
     public func sample(at date: Date) async throws -> [MetricSample] {
-        let freeBytes = readFreeSpaceBytes()
+        let freeBytes = freeSpaceReader()
         let smartStatusCode = readSMARTStatusCode(now: date)
 
         var samples: [MetricSample] = [
@@ -100,7 +108,7 @@ public actor DiskProvider: MetricProvider {
         return throughput
     }
 
-    private func readFreeSpaceBytes() -> Double {
+    private static func readFreeSpaceBytes() -> Double {
         let rootURL = URL(fileURLWithPath: "/")
 
         if let values = try? rootURL.resourceValues(forKeys: [

@@ -4,6 +4,13 @@ import Darwin
 public struct IOHIDTemperatureDataSource: TemperatureDataSource {
     private let minimumValidCelsius: Double
     private let maximumValidCelsius: Double
+    private var injectedAPI: IOHIDDynamicAPI?
+
+    init(api: IOHIDDynamicAPI) {
+        minimumValidCelsius = 1
+        maximumValidCelsius = 125
+        injectedAPI = api
+    }
 
     public init(
         minimumValidCelsius: Double = 0,
@@ -14,7 +21,7 @@ public struct IOHIDTemperatureDataSource: TemperatureDataSource {
     }
 
     public func readTemperatures() async throws -> PowermetricsTemperatureReading {
-        let api = try IOHIDSymbolLoader.api.get()
+        let api = try injectedAPI ?? IOHIDSymbolLoader.api.get()
 
         guard let client = api.createClient(kCFAllocatorDefault) else {
             throw ProviderError.unavailable("Failed to create IOHID event system client")
@@ -188,7 +195,7 @@ private enum IOHIDSymbolLoader {
     }()
 }
 
-private struct IOHIDDynamicAPI {
+struct IOHIDDynamicAPI: @unchecked Sendable {
     typealias CreateClientFn = @convention(c) (CFAllocator?) -> UnsafeMutableRawPointer?
     typealias SetMatchingFn = @convention(c) (UnsafeMutableRawPointer?, CFDictionary?) -> Void
     typealias CopyServicesFn = @convention(c) (UnsafeMutableRawPointer?) -> Unmanaged<CFArray>?

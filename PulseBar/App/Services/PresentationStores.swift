@@ -311,6 +311,8 @@ final class CPUUsageSurfaceStore: ObservableObject {
     private var userSamples: [MetricSample] = []
     private var systemSamples: [MetricSample] = []
 
+    func setRenderingActive(_ active: Bool) {}
+
     func updateSummary(
         summary: CPUSummarySnapshot,
         coreSamples: [MetricSample]
@@ -367,6 +369,8 @@ final class CPULoadSurfaceStore: ObservableObject {
     private var load1Samples: [MetricSample] = []
     private var load5Samples: [MetricSample] = []
     private var load15Samples: [MetricSample] = []
+
+    func setRenderingActive(_ active: Bool) {}
 
     func updateSummary(_ summary: CPUSummarySnapshot.LoadAverageSnapshot) {
         var next = snapshot

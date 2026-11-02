@@ -68,7 +68,7 @@ final class MenuBarPanelController: NSObject {
     private let coordinator: AppCoordinator
     private let statusItem: NSStatusItem
     private let statusView: StatusItemHostingView
-    private var panel: PulseBarDashboardPanel?
+    private(set) var panel: NSPanel?
     private var cancellables = Set<AnyCancellable>()
     private var localEventMonitor: Any?
     private var globalEventMonitor: Any?
@@ -202,7 +202,7 @@ final class MenuBarPanelController: NSObject {
         }
     }
 
-    private func showDashboard() {
+    func showDashboard() {
         ensurePanel()
         guard let panel, let button = statusItem.button else { return }
 
@@ -233,12 +233,14 @@ final class MenuBarPanelController: NSObject {
         panel.makeKey()
     }
 
-    private func hideDashboard() {
+    func hideDashboard() {
         guard let panel else { return }
         panel.orderOut(nil)
         panel.contentViewController = nil
         self.panel = nil
     }
+
+    var isDashboardContentPresented: Bool { panel != nil }
 
     private func ensurePanel() {
         guard panel == nil else { return }

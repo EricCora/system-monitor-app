@@ -1040,7 +1040,7 @@ final class SettingsController: ObservableObject {
         sensorPresets.removeAll { $0.id == id }
     }
 
-    func persistLatestTemperatureSnapshot(_ snapshot: LatestTemperatureSnapshot) {
+    func persistLatestTemperatureSnapshot(_ snapshot: LatestTemperatureSnapshot, now: Date = Date()) {
         guard let data = try? JSONEncoder().encode(snapshot) else { return }
         defaults.set(data, forKey: DefaultsKey.latestTemperatureSnapshot)
     }

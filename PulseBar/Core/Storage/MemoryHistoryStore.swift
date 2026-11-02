@@ -11,7 +11,7 @@ public actor MemoryHistoryStore {
     private var startupErrorMessage: String?
     private var lastFailureWasRead = false
 
-    public init(databaseURL: URL? = nil, initialMaintenanceNow: Date = Date()) {
+    public init(databaseURL: URL? = nil, initialMaintenanceNow: Date = Date(), writeFlushInterval: TimeInterval = 0) {
         var openedDB: OpaquePointer?
         do {
             let resolvedURL = try Self.resolveDatabaseURL(explicit: databaseURL)
@@ -82,6 +82,10 @@ public actor MemoryHistoryStore {
             lastFailureWasRead = false
         }
     }
+
+    public func flush(now: Date = Date()) {}
+
+    public func close() {}
 
     public func series(
         window: ChartWindow,
