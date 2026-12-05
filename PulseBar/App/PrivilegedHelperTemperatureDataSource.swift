@@ -138,10 +138,12 @@ actor PrivilegedHelperLauncher {
         }
     }
 
+    // Reads the old helper's command with pgrep, not /bin/ps: ps is setuid, and macOS won't start a setuid program
+    // inside a sandbox, where the check would then kill nothing.
     func helperCleanupCommand(helperPath: String) -> String {
         let pidPath = connectionConfig.helperPIDPath.shellEscaped()
         let expectedPath = helperPath.shellEscaped()
-        return "if [ -f \(pidPath) ]; then OLD_PID=$(cat \(pidPath) 2>/dev/null || true); case \"$OLD_PID\" in ''|*[!0-9]*) ;; *) EXPECTED_HELPER_PATH=\(expectedPath); OLD_COMMAND=$(/bin/ps -p \"$OLD_PID\" -o command= 2>/dev/null || true); case \"$OLD_COMMAND\" in \"$EXPECTED_HELPER_PATH\"|\"$EXPECTED_HELPER_PATH \"*) /bin/kill \"$OLD_PID\" >/dev/null 2>&1 || true ;; esac ;; esac; fi"
+        return "if [ -f \(pidPath) ]; then OLD_PID=$(cat \(pidPath) 2>/dev/null || true); case \"$OLD_PID\" in ''|*[!0-9]*) ;; *) EXPECTED_HELPER_PATH=\(expectedPath); OLD_COMMAND=$(/usr/bin/pgrep -lf . 2>/dev/null | while read -r LISTED_PID LISTED_COMMAND; do [ \"$LISTED_PID\" = \"$OLD_PID\" ] && { echo \"$LISTED_COMMAND\"; break; }; done || true); case \"$OLD_COMMAND\" in \"$EXPECTED_HELPER_PATH\"|\"$EXPECTED_HELPER_PATH \"*) /bin/kill \"$OLD_PID\" >/dev/null 2>&1 || true ;; esac ;; esac; fi"
     }
 
     private func helperLaunchCommand(helperPath: String) -> String {

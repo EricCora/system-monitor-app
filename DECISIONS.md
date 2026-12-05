@@ -22,3 +22,6 @@ Dropped from the UI: Overview cards and their layout settings, per-section order
 
 ## 2026-11-01: Take rail content off the SwiftUI graph while the window can't be seen
 A live window keeps its stores publishing even when covered or minimized, the same cost as the old hidden Settings window. So the window shows a blank background unless it's on screen, and closing it releases it.
+
+## 2026-12-05: Find the old helper's command with pgrep, not /bin/ps
+Before launching the privileged helper, the cleanup kills the previous one only if its pid still runs the helper's own path. It read that command with `/bin/ps`, which is setuid, and macOS won't start a setuid program inside a sandbox (measured: even an allow-everything `sandbox-exec` profile refuses it). There the check found nothing and killed nothing, which failed a test in AgentRunner's sandbox. It now reads `pgrep -lf .` and picks the pid's line; `pgrep` isn't setuid and works in the sandbox. The match on the helper path is unchanged. A test checks that every program the command runs is non-setuid.
