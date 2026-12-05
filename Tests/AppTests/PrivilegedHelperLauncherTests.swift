@@ -33,6 +33,21 @@ final class PrivilegedHelperLauncherTests: XCTestCase {
         }
     }
 
+    // macOS won't start a setuid program (such as /bin/ps) inside a sandbox, so a cleanup that relies on one silently
+    // kills nothing there (seen 2026-12-05 in AgentRunner's sandbox). Every program the command runs must be plain.
+    func testCleanupCommandRunsNoSetuidProgram() async throws {
+        let launcher = makeLauncher(temporaryRoot: FileManager.default.temporaryDirectory, pid: 1)
+        let command = await launcher.helperCleanupCommand(helperPath: "/bin/sleep")
+        let regex = try NSRegularExpression(pattern: #"(?<![\w/])/(?:usr/)?s?bin/[A-Za-z0-9_.-]+"#)
+        let programs = Set(regex.matches(in: command, range: NSRange(command.startIndex..., in: command))
+            .compactMap { Range($0.range, in: command).map { String(command[$0]) } })
+        XCTAssertFalse(programs.isEmpty, "expected the command to name the programs it runs by absolute path")
+        for program in programs {
+            let mode = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: program)[.posixPermissions] as? NSNumber).uint16Value
+            XCTAssertEqual(mode & UInt16(S_ISUID), 0, "\(program) is setuid, so it can't start inside a sandbox")
+        }
+    }
+
     private func makeLauncher(temporaryRoot: URL, pid: Int32) -> PrivilegedHelperLauncher {
         let pidURL = temporaryRoot.appendingPathComponent("helper.pid")
         try? Data("\(pid)\n".utf8).write(to: pidURL)
